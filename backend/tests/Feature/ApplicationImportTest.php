@@ -7,6 +7,7 @@ use App\Models\Server;
 use App\Services\ApplicationImportService;
 use App\Services\SSHService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /**
@@ -516,5 +517,45 @@ NGINX;
         $vars = $app->environmentVariables()->get()->mapWithKeys(fn ($v) => [$v->key => $v->value]);
         $this->assertSame('Webapp', $vars['APP_NAME'] ?? null);
         $this->assertSame('s3cret', $vars['DB_PASSWORD'] ?? null);
+    }
+
+    public function test_reimporting_does_not_query_once_per_application(): void
+    {
+        $countQueries = function (int $applications): int {
+            $server = Server::factory()->create();
+            $dirs = [];
+
+            for ($i = 0; $i < $applications; $i++) {
+                $dirs[] = $dir = "/var/www/site-{$i}";
+                $application = Application::factory()->create(['server_id' => $server->id, 'deploy_path' => $dir]);
+                $application->environmentVariables()->create(['key' => 'APP_NAME', 'value' => 'x']);
+                $application->domains()->create(['domain' => "site-{$i}.server-{$server->id}.example.com", 'is_primary' => true]);
+            }
+
+            $this->mockSsh(['find /var/www' => implode("\n", $dirs)]);
+
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $result = app(ApplicationImportService::class)->import($server);
+            DB::disableQueryLog();
+
+            $this->assertCount($applications, $result['skipped']);
+
+            return count(DB::getQueryLog());
+        };
+
+        $this->assertSame($countQueries(2), $countQueries(12));
+    }
+
+    public function test_a_directory_differing_only_in_case_is_still_already_managed(): void
+    {
+        $server = Server::factory()->create();
+        Application::factory()->create(['server_id' => $server->id, 'deploy_path' => '/var/www/Blog']);
+        $this->mockSsh(['find /var/www' => '/var/www/blog', 'artisan' => 'laravel']);
+
+        $result = app(ApplicationImportService::class)->import($server);
+
+        $this->assertSame([], $result['imported']);
+        $this->assertSame('already managed', $result['skipped'][0]['reason']);
     }
 }

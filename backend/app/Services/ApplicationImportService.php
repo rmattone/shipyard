@@ -6,6 +6,7 @@ use App\Models\Application;
 use App\Models\EnvironmentVariable;
 use App\Models\Server;
 use App\Support\EnvFile;
+use Illuminate\Support\Str;
 
 class ApplicationImportService
 {
@@ -36,6 +37,14 @@ class ApplicationImportService
         try {
             $sites = $this->parseNginxSites();
 
+            // Loaded once, so the number of queries does not grow with the
+            // number of directories. Keyed in lower case because the unique
+            // index on deploy_path ignores case too.
+            $managed = $server->applications()
+                ->withExists(['environmentVariables', 'domains'])
+                ->get()
+                ->keyBy(fn (Application $application) => Str::lower($application->deploy_path));
+
             foreach ($this->listCandidateDirs($server) as $dir) {
                 // Home directories contain dotfile trees (.nvm is a git
                 // checkout with a package.json at its root) that must never
@@ -48,18 +57,18 @@ class ApplicationImportService
                     continue;
                 }
 
-                $existing = $server->applications()->where('deploy_path', $dir)->first();
+                $existing = $managed->get(Str::lower($dir));
                 if ($existing !== null) {
                     // Backfill env for apps imported before their variables
                     // were synced; never touch an app that already has some
-                    if (! $existing->environmentVariables()->exists()) {
+                    if (! $existing->environment_variables_exists) {
                         $existingRoot = $existing->deployment_strategy === 'atomic' ? "{$dir}/current" : $dir;
                         $this->importEnvironmentVariables($existing, $dir, $existingRoot, $existing->deployment_strategy);
                     }
 
                     // Same for domain records: apps imported before domains
                     // were synced get them from the current nginx config
-                    if (! $existing->domains()->exists()) {
+                    if (! $existing->domains_exists) {
                         $this->importDomains($existing, $this->matchSite($sites, $dir)['domains'] ?? []);
                     }
 
