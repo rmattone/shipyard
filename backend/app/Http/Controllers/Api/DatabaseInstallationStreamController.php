@@ -12,7 +12,7 @@ class DatabaseInstallationStreamController extends Controller
 {
     public function stream(Request $request, DatabaseInstallation $installation): StreamedResponse
     {
-        // Authenticate via query param token (EventSource doesn't support headers)
+        // Authenticate via query param ticket (EventSource doesn't support headers)
         if (! QueryTokenAuth::resolveUser($request)) {
             return new StreamedResponse(function () {
                 $this->sendEvent('error', ['message' => 'Unauthorized']);

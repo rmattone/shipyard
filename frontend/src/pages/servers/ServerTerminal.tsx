@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
-import { serversApi, terminalApi, Server, getErrorMessage } from '../../services/api'
+import { serversApi, terminalApi, getStreamUrl, Server, getErrorMessage } from '../../services/api'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -76,13 +76,6 @@ export default function ServerTerminal() {
     const term = termRef.current
     if (!id || !term) return
 
-    const token = localStorage.getItem('token')
-    if (!token) {
-      setPhase('ended')
-      setEndedMessage('You are not signed in.')
-      return
-    }
-
     setPhase('connecting')
     setEndedMessage(null)
 
@@ -91,7 +84,11 @@ export default function ServerTerminal() {
       const { data } = await terminalApi.open(Number(id), term.cols, term.rows)
       sessionRef.current = data.id
 
-      const source = new EventSource(terminalApi.streamUrl(data.id, token))
+      const streamUrl = await getStreamUrl('terminal-sessions', data.id)
+      // Torn down (e.g. left the page) while waiting for the ticket.
+      if (sessionRef.current !== data.id) return
+
+      const source = new EventSource(streamUrl)
       sourceRef.current = source
 
       source.addEventListener('ready', () => {
@@ -135,6 +132,7 @@ export default function ServerTerminal() {
         teardown(false)
       }
     } catch (error) {
+      teardown(true)
       setPhase('ended')
       setEndedMessage(getErrorMessage(error, 'Could not start a terminal session.'))
     }

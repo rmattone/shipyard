@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 /**
  * The terminal stream sits outside auth:sanctum like the other SSE
- * routes: ?token= authenticates manually and the binding resolves
+ * routes: ?ticket= authenticates manually and the binding resolves
  * unscoped, so the controller enforces ownership, membership, AND the
  * admin role by hand. These tests pin the whole gate; the live PTY
  * loop itself needs a real server and is verified manually.
@@ -52,10 +52,9 @@ class TerminalStreamTest extends TestCase
 
         CurrentOrganization::forget();
         $intruder = $this->createOrgUser(Organization::ROLE_ADMIN);
-        $token = $intruder->createToken('test')->plainTextToken;
         CurrentOrganization::forget();
 
-        $response = $this->get("/api/terminal-sessions/{$session->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($intruder, 'terminal-sessions', $session->id));
 
         $response->assertStatus(403);
         $this->assertStringContainsString('Unauthorized', $response->streamedContent());
@@ -66,9 +65,8 @@ class TerminalStreamTest extends TestCase
         // A member who somehow owns a session row (e.g. demoted after
         // opening it) must still be refused: the stream re-checks role.
         [$user, $session] = $this->makeSession(Organization::ROLE_MEMBER);
-        $token = $user->createToken('test')->plainTextToken;
 
-        $response = $this->get("/api/terminal-sessions/{$session->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'terminal-sessions', $session->id));
 
         $response->assertStatus(403);
     }
@@ -80,11 +78,10 @@ class TerminalStreamTest extends TestCase
         // resolves null through the soft-delete scope for the whole trash
         // window.
         [$user, $session] = $this->makeSession();
-        $token = $user->createToken('test')->plainTextToken;
 
         $session->server->delete();
 
-        $response = $this->get("/api/terminal-sessions/{$session->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'terminal-sessions', $session->id));
 
         $response->assertStatus(403);
         $this->assertStringContainsString('Unauthorized', $response->streamedContent());
@@ -94,9 +91,8 @@ class TerminalStreamTest extends TestCase
     {
         [$user, $session] = $this->makeSession();
         $session->update(['status' => 'active', 'started_at' => now()]);
-        $token = $user->createToken('test')->plainTextToken;
 
-        $response = $this->get("/api/terminal-sessions/{$session->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'terminal-sessions', $session->id));
 
         $response->assertStatus(409);
     }
@@ -106,16 +102,14 @@ class TerminalStreamTest extends TestCase
         [$user, $session] = $this->makeSession();
         $session->timestamps = false;
         $session->forceFill(['created_at' => now()->subSeconds(120)])->save();
-        $token = $user->createToken('test')->plainTextToken;
 
-        $this->get("/api/terminal-sessions/{$session->id}/stream?token={$token}")
+        $this->get($this->streamUrl($user, 'terminal-sessions', $session->id))
             ->assertStatus(409);
     }
 
     public function test_ssh_failure_ends_session_with_reason_and_streams_end_event(): void
     {
         [$user, $session] = $this->makeSession();
-        $token = $user->createToken('test')->plainTextToken;
 
         Redis::shouldReceive('del')->once()->andReturn(1);
 
@@ -126,7 +120,7 @@ class TerminalStreamTest extends TestCase
             );
         });
 
-        $response = $this->get("/api/terminal-sessions/{$session->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'terminal-sessions', $session->id));
         $response->assertOk();
 
         // The streamed body is not asserted here: the stream closure

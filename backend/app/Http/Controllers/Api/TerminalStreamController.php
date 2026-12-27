@@ -31,7 +31,7 @@ class TerminalStreamController extends Controller
 
     public function stream(Request $request, TerminalSession $terminalSession): StreamedResponse
     {
-        // Authenticate via query param token (EventSource doesn't support headers)
+        // Authenticate via query param ticket (EventSource doesn't support headers)
         if (! QueryTokenAuth::resolveUser($request)) {
             return $this->refuse(401);
         }

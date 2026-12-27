@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 /**
  * The installation stream sits outside auth:sanctum like the other SSE
- * routes: ?token= authenticates manually and the {installation} binding
+ * routes: ?ticket= authenticates manually and the {installation} binding
  * resolves unscoped, so the controller enforces organization membership
  * by hand. This file only carries the soft-delete guard regression; the
  * membership/no-token cases are covered by StreamAuthIsolationTest.
@@ -33,11 +33,10 @@ class DatabaseInstallationStreamTest extends TestCase
             'server_id' => $server->id,
             'status' => 'success',
         ]);
-        $token = $user->createToken('test')->plainTextToken;
 
         $server->delete();
 
-        // These routes are public (token comes via query param), so in
+        // These routes are public (a ticket comes via query param), so in
         // production no organization context is bound when the model
         // binding resolves; mirror that here. Left bound,
         // DatabaseInstallation's own BelongsToOrganizationThroughParent
@@ -47,7 +46,7 @@ class DatabaseInstallationStreamTest extends TestCase
         // inside stream() that this test means to cover.
         CurrentOrganization::forget();
 
-        $response = $this->get("/api/database-installations/{$installation->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'database-installations', $installation->id));
 
         $response->assertStatus(403);
         $this->assertStringContainsString('Unauthorized', $response->streamedContent());

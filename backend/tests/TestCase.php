@@ -5,6 +5,7 @@ namespace Tests;
 use App\Models\Organization;
 use App\Models\User;
 use App\Support\CurrentOrganization;
+use App\Support\QueryTokenAuth;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
 abstract class TestCase extends BaseTestCase
@@ -28,6 +29,12 @@ abstract class TestCase extends BaseTestCase
         CurrentOrganization::set($organization, $role);
 
         return $user;
+    }
+
+    /** Path of an SSE stream with a fresh single-use ticket for $user. */
+    protected function streamUrl(User $user, string $stream, int $id): string
+    {
+        return "/api/{$stream}/{$id}/stream?ticket=".QueryTokenAuth::issueTicket($user, $stream, $id);
     }
 
     protected function tearDown(): void

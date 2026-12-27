@@ -15,7 +15,7 @@ use Tests\TestCase;
 
 /**
  * The SSE routes sit outside auth:sanctum (EventSource can't send
- * headers, so a ?token= query param authenticates manually). The model
+ * headers, so a ?ticket= query param authenticates manually). The model
  * binding therefore resolves without organization scoping and the
  * controllers enforce membership explicitly; these tests lock that in.
  */
@@ -54,7 +54,7 @@ class StreamAuthIsolationTest extends TestCase
 
         $this->userA = $this->createOrgUser();
 
-        // These routes are public (token comes via query param), so in
+        // These routes are public (a ticket comes via query param), so in
         // production no organization context is bound when the model
         // binding resolves; mirror that here.
         CurrentOrganization::forget();
@@ -62,9 +62,7 @@ class StreamAuthIsolationTest extends TestCase
 
     public function test_deployment_stream_rejects_users_from_another_organization(): void
     {
-        $token = $this->userA->createToken('test')->plainTextToken;
-
-        $response = $this->get("/api/deployments/{$this->deploymentB->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($this->userA, 'deployments', $this->deploymentB->id));
 
         $response->assertStatus(403);
         $body = $response->streamedContent();
@@ -74,9 +72,7 @@ class StreamAuthIsolationTest extends TestCase
 
     public function test_installation_stream_rejects_users_from_another_organization(): void
     {
-        $token = $this->userA->createToken('test')->plainTextToken;
-
-        $response = $this->get("/api/database-installations/{$this->installationB->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($this->userA, 'database-installations', $this->installationB->id));
 
         $response->assertStatus(403);
         $this->assertStringContainsString('Unauthorized', $response->streamedContent());
@@ -84,9 +80,7 @@ class StreamAuthIsolationTest extends TestCase
 
     public function test_backup_run_stream_rejects_users_from_another_organization(): void
     {
-        $token = $this->userA->createToken('test')->plainTextToken;
-
-        $response = $this->get("/api/backup-runs/{$this->backupRunB->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($this->userA, 'backup-runs', $this->backupRunB->id));
 
         $response->assertStatus(403);
         $this->assertStringContainsString('Unauthorized', $response->streamedContent());

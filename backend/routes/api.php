@@ -32,6 +32,7 @@ use App\Http\Controllers\Api\ServerSshKeyController;
 use App\Http\Controllers\Api\ServerUserController;
 use App\Http\Controllers\Api\SshdSettingsController;
 use App\Http\Controllers\Api\SSHKeyController;
+use App\Http\Controllers\Api\StreamTicketController;
 use App\Http\Controllers\Api\SystemController;
 use App\Http\Controllers\Api\TagController;
 use App\Http\Controllers\Api\TerminalController;
@@ -45,7 +46,7 @@ Route::post('/auth/login', [AuthController::class, 'login'])->middleware('thrott
 // Webhook route (validated by secret)
 Route::post('/webhook/{application}', [WebhookController::class, 'handle']);
 
-// SSE streaming routes (auth handled via query param token)
+// SSE streaming routes (auth handled via a single-use query param ticket)
 Route::get('/deployments/{deployment}/stream', [DeploymentStreamController::class, 'stream']);
 Route::get('/database-installations/{installation}/stream', [DatabaseInstallationStreamController::class, 'stream']);
 Route::get('/terminal-sessions/{terminalSession}/stream', [TerminalStreamController::class, 'stream']);
@@ -72,6 +73,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/auth/profile', [AuthController::class, 'updateProfile']);
     Route::put('/auth/password', [AuthController::class, 'updatePassword']);
     Route::post('/auth/logout-others', [AuthController::class, 'logoutOthers']);
+    // Outside org.context: open streams survive an organization switch, and
+    // members need tickets too (org.writes would refuse their POST)
+    Route::post('/stream-tickets', [StreamTicketController::class, 'store']);
     Route::post('/organizations', [OrganizationController::class, 'store'])
         ->name('organizations.store');
 });

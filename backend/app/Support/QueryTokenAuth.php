@@ -4,42 +4,67 @@ namespace App\Support;
 
 use App\Models\User;
 use Illuminate\Http\Request;
-use Laravel\Sanctum\PersonalAccessToken;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 
 /**
  * Resolves the user for the SSE routes, which sit outside auth:sanctum
- * because EventSource cannot send headers: the token rides in a ?token=
- * query param instead. Applies the same expiry rules as Sanctum's guard,
- * which these routes bypass: the per-token expires_at column and the
- * global sanctum.expiration window over created_at (the latter is what
- * bounds legacy tokens issued before expires_at was stamped).
+ * because EventSource cannot send headers. URLs end up in access logs, so
+ * the session token never rides in one: the client first asks an
+ * authenticated route for a ticket and passes that in ?ticket= instead. A
+ * ticket is short lived, works once, and only opens the stream it was
+ * issued for. It says who is asking, not what they may see: each stream
+ * controller still checks membership and role.
  */
 final class QueryTokenAuth
 {
-    public static function resolveUser(Request $request): ?User
+    public const TICKET_TTL = 60; // seconds
+
+    /** Path segments of the stream routes a ticket can be issued for. */
+    public const STREAMS = ['deployments', 'database-installations', 'terminal-sessions', 'backup-runs'];
+
+    public static function issueTicket(User $user, string $stream, int $id): string
     {
-        $token = $request->query('token');
+        $ticket = Str::random(64);
 
-        if (is_string($token) && $token !== '') {
-            $accessToken = PersonalAccessToken::findToken($token);
+        Cache::put(self::key($ticket), [
+            'user_id' => $user->id,
+            'path' => "api/{$stream}/{$id}/stream",
+        ], self::TICKET_TTL);
 
-            if ($accessToken && self::isValid($accessToken)) {
-                $request->setUserResolver(fn () => $accessToken->tokenable);
-            }
-        }
-
-        return $request->user();
+        return $ticket;
     }
 
-    private static function isValid(PersonalAccessToken $accessToken): bool
+    public static function resolveUser(Request $request): ?User
     {
-        if ($accessToken->expires_at && $accessToken->expires_at->isPast()) {
-            return false;
+        $ticket = $request->query('ticket');
+
+        if (! is_string($ticket) || $ticket === '') {
+            return null;
         }
 
-        $window = config('sanctum.expiration');
+        $key = self::key($ticket);
+        $data = Cache::get($key);
 
-        return ! $window
-            || $accessToken->created_at->gt(now()->subMinutes((int) $window));
+        // add() is atomic, so of two simultaneous requests only one wins.
+        if (! is_array($data) || ! Cache::add($key.':used', true, self::TICKET_TTL * 2)) {
+            return null;
+        }
+
+        Cache::forget($key);
+
+        if ($data['path'] !== $request->path()) {
+            return null;
+        }
+
+        $user = User::find($data['user_id']);
+        $request->setUserResolver(fn () => $user);
+
+        return $user;
+    }
+
+    private static function key(string $ticket): string
+    {
+        return 'stream-ticket:'.hash('sha256', $ticket);
     }
 }

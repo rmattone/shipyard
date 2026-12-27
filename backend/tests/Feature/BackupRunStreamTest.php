@@ -31,9 +31,8 @@ class BackupRunStreamTest extends TestCase
         $run = BackupRun::factory()->create(['status' => 'running']);
 
         $outsider = User::factory()->create();
-        $token = $outsider->createToken('test')->plainTextToken;
 
-        $response = $this->get("/api/backup-runs/{$run->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($outsider, 'backup-runs', $run->id));
 
         $response->assertStatus(403);
     }
@@ -46,9 +45,8 @@ class BackupRunStreamTest extends TestCase
         $organization = $user->currentOrganization;
         $member = User::factory()->create();
         $member->organizations()->attach($organization->id, ['role' => Organization::ROLE_MEMBER]);
-        $token = $member->createToken('test')->plainTextToken;
 
-        $response = $this->get("/api/backup-runs/{$run->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($member, 'backup-runs', $run->id));
 
         $response->assertStatus(403);
     }
@@ -64,11 +62,10 @@ class BackupRunStreamTest extends TestCase
         $server = Server::factory()->create();
         $database = Database::factory()->create(['server_id' => $server->id]);
         $run = BackupRun::factory()->create(['database_id' => $database->id, 'status' => 'success']);
-        $token = $user->createToken('test')->plainTextToken;
 
         $server->delete();
 
-        // These routes are public (token comes via query param), so in
+        // These routes are public (a ticket comes via query param), so in
         // production no organization context is bound when the model
         // binding resolves; mirror that here. Left bound, the run's own
         // BelongsToOrganizationThroughParent scope would filter it out of
@@ -78,7 +75,7 @@ class BackupRunStreamTest extends TestCase
         // inside stream() that this test means to cover.
         CurrentOrganization::forget();
 
-        $response = $this->get("/api/backup-runs/{$run->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'backup-runs', $run->id));
 
         $response->assertStatus(403);
         $this->assertStringContainsString('Unauthorized', $response->streamedContent());
@@ -93,9 +90,8 @@ class BackupRunStreamTest extends TestCase
     public function test_a_nonexistent_run_refuses_with_the_same_status_as_an_authenticated_denial(): void
     {
         $user = $this->createOrgUser();
-        $token = $user->createToken('test')->plainTextToken;
 
-        $response = $this->get("/api/backup-runs/999999/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'backup-runs', 999999));
 
         $response->assertStatus(403);
         $this->assertStringContainsString('Unauthorized', $response->streamedContent());
@@ -105,9 +101,8 @@ class BackupRunStreamTest extends TestCase
     {
         $user = $this->createOrgUser();
         $run = BackupRun::factory()->create(['status' => 'success', 'log' => "all done\n"]);
-        $token = $user->createToken('test')->plainTextToken;
 
-        $response = $this->get("/api/backup-runs/{$run->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'backup-runs', $run->id));
 
         $response->assertStatus(200);
         // Symfony's Response::prepare() appends "; charset=utf-8" to any
