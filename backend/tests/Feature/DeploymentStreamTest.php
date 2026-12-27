@@ -11,7 +11,7 @@ use Tests\TestCase;
 
 /**
  * The deployment stream sits outside auth:sanctum like the other SSE
- * routes: ?token= authenticates manually and the {deployment} binding
+ * routes: ?ticket= authenticates manually and the {deployment} binding
  * resolves unscoped, so the controller enforces organization membership
  * by hand. This file only carries the soft-delete guard regression; the
  * membership/no-token cases are covered by StreamAuthIsolationTest.
@@ -36,11 +36,10 @@ class DeploymentStreamTest extends TestCase
             'application_id' => $application->id,
             'status' => 'success',
         ]);
-        $token = $user->createToken('test')->plainTextToken;
 
         $server->delete();
 
-        // These routes are public (token comes via query param), so in
+        // These routes are public (a ticket comes via query param), so in
         // production no organization context is bound when the model
         // binding resolves; mirror that here. Left bound, Deployment's own
         // BelongsToOrganizationThroughParent scope would filter it out of
@@ -50,7 +49,7 @@ class DeploymentStreamTest extends TestCase
         // means to cover.
         CurrentOrganization::forget();
 
-        $response = $this->get("/api/deployments/{$deployment->id}/stream?token={$token}");
+        $response = $this->get($this->streamUrl($user, 'deployments', $deployment->id));
 
         $response->assertStatus(403);
         $this->assertStringContainsString('Unauthorized', $response->streamedContent());

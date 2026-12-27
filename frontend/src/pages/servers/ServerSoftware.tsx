@@ -37,7 +37,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge'
 import { LoadingSpinner } from '@/components/custom'
 import PhpUpdatesPanel from '@/components/PhpUpdatesPanel'
-import { serversApi, databasesApi, type Server, type ServerSoftware as ServerSoftwareType } from '@/services/api'
+import { serversApi, databasesApi, getStreamUrl, type Server, type ServerSoftware as ServerSoftwareType } from '@/services/api'
 
 type InstallableEngine = 'mysql' | 'postgresql' | 'pm2' | 'php' | 'node' | 'nginx' | 'certbot'
 
@@ -202,8 +202,7 @@ export default function ServerSoftware() {
       const installationId = response.data.id
 
       // Connect to SSE stream
-      const token = localStorage.getItem('token')
-      const url = `/api/database-installations/${installationId}/stream?token=${token}`
+      const url = await getStreamUrl('database-installations', installationId)
       const es = new EventSource(url)
       eventSourceRef.current = es
 

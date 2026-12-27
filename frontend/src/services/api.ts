@@ -648,10 +648,17 @@ export const terminalApi = {
     api.post('/terminal-sessions/' + sessionId + '/resize', { cols, rows }),
   close: (sessionId: number) =>
     api.post('/terminal-sessions/' + sessionId + '/close'),
-  // EventSource can't send headers, so the token rides in the query string
-  // (same pattern as the deployment and installation log streams).
-  streamUrl: (sessionId: number, token: string) =>
-    '/api/terminal-sessions/' + sessionId + '/stream?token=' + encodeURIComponent(token),
+}
+
+// EventSource can't send headers, and URLs end up in access logs, so each
+// connection first gets a ticket that works once. Ask for a new URL on every
+// connection: the browser's own retry would reuse a spent ticket.
+export const getStreamUrl = async (
+  stream: 'deployments' | 'database-installations' | 'terminal-sessions' | 'backup-runs',
+  id: number
+): Promise<string> => {
+  const { data } = await api.post<{ ticket: string }>('/stream-tickets', { stream, id })
+  return `/api/${stream}/${id}/stream?ticket=${encodeURIComponent(data.ticket)}`
 }
 
 // Tags (server-scoped)

@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { BackupRun, databaseRestoresApi } from '@/services/api'
+import { BackupRun, databaseRestoresApi, getStreamUrl } from '@/services/api'
 
 interface RestoreLogPanelProps {
   runId: number
   onComplete?: (status: 'success' | 'failed') => void
 }
 
-// How long to wait before opening a fresh connection after the browser's own
-// EventSource retry machinery gives up (readyState CLOSED). Matches the
-// ballpark of EventSource's own default reconnection delay (~3s per the
-// HTML spec's suggested default), so a manual reconnect doesn't behave
-// noticeably differently from the automatic one that preceded it.
+// How long to wait before opening a fresh connection after one drops. Matches
+// the ballpark of EventSource's own default reconnection delay (~3s per the
+// HTML spec's suggested default).
 const RECONNECT_DELAY_MS = 3000
 
 /**
@@ -43,13 +41,10 @@ const RECONNECT_DELAY_MS = 3000
  * appendLog() call, so nothing is lost by the reconnect.
  *
  * A transport drop (onerror) is handled the same way, not treated as
- * terminal: EventSource retries a dropped connection on its own, so while
- * readyState is CONNECTING nothing needs to happen here beyond a light
- * "reconnecting" note. Only when the browser's own retry gives up entirely
- * (readyState CLOSED, e.g. a retry attempt got a non-200 response) does this
- * component take over: it polls the run once to show the real status, and if
- * the restore is still going, opens a brand new connection itself after
- * RECONNECT_DELAY_MS. That is what lets a user recover from a blip without
+ * terminal. The browser's own EventSource retry cannot help, because it reuses
+ * a URL whose single-use ticket is already spent, so this component takes over
+ * at once: it polls the run to show the real status, and if the restore is
+ * still going, opens a brand new connection itself after RECONNECT_DELAY_MS. That is what lets a user recover from a blip without
  * reloading the page; only a run that has actually finished, or a
  * "stream_error", ever stops the retry loop.
  */
@@ -111,15 +106,25 @@ export function RestoreLogPanel({ runId, onComplete }: RestoreLogPanelProps) {
       }
     }
 
-    const connect = () => {
-      const token = localStorage.getItem('token')
+    const scheduleReconnect = () => {
+      retryTimeout = setTimeout(() => {
+        if (!cancelled) void connect()
+      }, RECONNECT_DELAY_MS)
+    }
 
-      if (!token) {
-        setStreamError('Not authenticated. Reload the page and try again.')
+    const connect = async () => {
+      let url: string
+      try {
+        url = await getStreamUrl('backup-runs', runId)
+      } catch {
+        if (cancelled) return
+        setReconnecting(true)
+        scheduleReconnect()
         return
       }
+      if (cancelled) return
 
-      const es = new EventSource(`/api/backup-runs/${runId}/stream?token=${encodeURIComponent(token)}`)
+      const es = new EventSource(url)
       eventSourceRef.current = es
 
       es.addEventListener('connected', (event) => {
@@ -179,7 +184,7 @@ export function RestoreLogPanel({ runId, onComplete }: RestoreLogPanelProps) {
         if (cancelled) return
         es.close()
         eventSourceRef.current = null
-        connect()
+        void connect()
       })
 
       // Transport-level failure: a dropped connection or a non-200 response,
@@ -187,29 +192,13 @@ export function RestoreLogPanel({ runId, onComplete }: RestoreLogPanelProps) {
       es.onerror = () => {
         if (cancelled) return
 
-        if (es.readyState === EventSource.CONNECTING) {
-          // The browser is already retrying this same connection on its own.
-          // Nothing to do beyond a light, non-alarming note; "connected"
-          // clears it the moment the retry succeeds.
-          setReconnecting(true)
-          return
-        }
-
-        // readyState is CLOSED: the browser's own retry gave up (this
-        // happens when a retry attempt itself gets a non-200 response, not
-        // just for an ordinary dropped socket) and will not try again. That
-        // is terminal for THIS EventSource, not necessarily for the user:
-        // poll once for the real status, and if the restore is still
+        // Stop the browser's own retry: it would reuse the spent ticket.
+        // Poll once for the real status, and if the restore is still
         // running, open a brand new connection after a short delay so
         // recovery doesn't require reloading the page.
+        es.close()
         eventSourceRef.current = null
         setReconnecting(true)
-
-        const scheduleReconnect = () => {
-          retryTimeout = setTimeout(() => {
-            if (!cancelled) connect()
-          }, RECONNECT_DELAY_MS)
-        }
 
         databaseRestoresApi
           .get(runId)
@@ -243,7 +232,7 @@ export function RestoreLogPanel({ runId, onComplete }: RestoreLogPanelProps) {
       }
     }
 
-    connect()
+    void connect()
 
     return () => {
       cancelled = true

@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { deploymentsApi, Deployment } from '../../services/api'
+import { deploymentsApi, getStreamUrl, Deployment } from '../../services/api'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { StatusBadge, LoadingSpinner } from '@/components/custom'
 
@@ -34,62 +34,71 @@ export default function DeploymentDetail() {
     if (!deployment || !deploymentId || !useSSE) return
     if (deployment.status !== 'running' && deployment.status !== 'pending') return
 
-    const token = localStorage.getItem('token')
-    if (!token) {
-      setUseSSE(false)
-      return
+    let cancelled = false
+
+    const connect = async () => {
+      let streamUrl: string
+      try {
+        streamUrl = await getStreamUrl('deployments', parseInt(deploymentId))
+      } catch {
+        // Fallback to polling if no ticket could be issued
+        if (!cancelled) setUseSSE(false)
+        return
+      }
+      if (cancelled) return
+
+      const eventSource = new EventSource(streamUrl)
+      eventSourceRef.current = eventSource
+
+      eventSource.addEventListener('connected', (event) => {
+        setIsStreaming(true)
+        const data = JSON.parse(event.data)
+        // Update with initial state from SSE
+        setDeployment(prev => prev ? {
+          ...prev,
+          status: data.status,
+          log: data.log || prev.log,
+        } : prev)
+      })
+
+      eventSource.addEventListener('log', (event) => {
+        const data = JSON.parse(event.data)
+        // Append new log chunk
+        setDeployment(prev => prev ? {
+          ...prev,
+          log: (prev.log || '') + data.chunk,
+        } : prev)
+      })
+
+      eventSource.addEventListener('complete', (event) => {
+        const data = JSON.parse(event.data)
+        setDeployment(prev => prev ? {
+          ...prev,
+          status: data.status,
+        } : prev)
+        setIsStreaming(false)
+        eventSource.close()
+        // Fetch final state to get finished_at timestamp
+        fetchDeployment()
+      })
+
+      eventSource.addEventListener('heartbeat', () => {
+        // Keep-alive, no action needed
+      })
+
+      eventSource.onerror = () => {
+        setIsStreaming(false)
+        eventSource.close()
+        // Fallback to polling if SSE fails
+        setUseSSE(false)
+      }
     }
 
-    // Create EventSource with auth token in URL (SSE doesn't support headers)
-    const streamUrl = `/api/deployments/${deploymentId}/stream?token=${encodeURIComponent(token)}`
-    const eventSource = new EventSource(streamUrl)
-    eventSourceRef.current = eventSource
-
-    eventSource.addEventListener('connected', (event) => {
-      setIsStreaming(true)
-      const data = JSON.parse(event.data)
-      // Update with initial state from SSE
-      setDeployment(prev => prev ? {
-        ...prev,
-        status: data.status,
-        log: data.log || prev.log,
-      } : prev)
-    })
-
-    eventSource.addEventListener('log', (event) => {
-      const data = JSON.parse(event.data)
-      // Append new log chunk
-      setDeployment(prev => prev ? {
-        ...prev,
-        log: (prev.log || '') + data.chunk,
-      } : prev)
-    })
-
-    eventSource.addEventListener('complete', (event) => {
-      const data = JSON.parse(event.data)
-      setDeployment(prev => prev ? {
-        ...prev,
-        status: data.status,
-      } : prev)
-      setIsStreaming(false)
-      eventSource.close()
-      // Fetch final state to get finished_at timestamp
-      fetchDeployment()
-    })
-
-    eventSource.addEventListener('heartbeat', () => {
-      // Keep-alive, no action needed
-    })
-
-    eventSource.onerror = () => {
-      setIsStreaming(false)
-      eventSource.close()
-      // Fallback to polling if SSE fails
-      setUseSSE(false)
-    }
+    void connect()
 
     return () => {
-      eventSource.close()
+      cancelled = true
+      eventSourceRef.current?.close()
       eventSourceRef.current = null
       setIsStreaming(false)
     }

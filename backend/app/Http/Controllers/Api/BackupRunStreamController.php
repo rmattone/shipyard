@@ -189,7 +189,7 @@ class BackupRunStreamController extends Controller
      * ever runs, so without this a request for a nonexistent run id skipped
      * straight to Laravel's 404 while a real id went through the 401/403
      * checks below: the status code alone let anyone probe which ids exist,
-     * across every organization, without a credential. Resolving the token
+     * across every organization, without a credential. Resolving the ticket
      * the same way stream() does and mapping to the same two refusal
      * outcomes (no valid user, or a valid user who simply isn't allowed to
      * see this stream) makes a missing run indistinguishable from one that
