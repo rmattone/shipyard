@@ -39,7 +39,7 @@ use App\Http\Controllers\Api\TerminalStreamController;
 use App\Http\Controllers\Api\WebhookController;
 use Illuminate\Support\Facades\Route;
 
-// Public routes (login is strictly throttled per IP on top of the api limiter)
+// Public routes (login is strictly throttled per IP and per account on top of the api limiter)
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
 // Webhook route (validated by secret)

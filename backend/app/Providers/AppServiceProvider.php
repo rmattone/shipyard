@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -28,7 +29,21 @@ class AppServiceProvider extends ServiceProvider
         // The panel holds SSH keys and git tokens for every managed server;
         // the single admin password must not be brute-forceable.
         RateLimiter::for('login', function (Request $request) {
-            return Limit::perMinute(5)->by($request->ip());
+            $limits = [Limit::perMinute(5)->by($request->ip())];
+
+            // The per-account limit also holds when attempts come from many
+            // addresses. Resolving the account with the same lookup as the
+            // login keeps every spelling the database treats as equal in one
+            // bucket. The invitation routes share this limiter and send no
+            // email, so they only get the per-IP limit.
+            $email = $request->input('email');
+
+            if (is_string($email) && $email !== '') {
+                $account = User::where('email', $email)->value('id') ?? strtolower($email);
+                $limits[] = Limit::perHour(10)->by('login:'.$account);
+            }
+
+            return $limits;
         });
 
         // Terminal keystrokes: the client serializes to one in-flight POST
