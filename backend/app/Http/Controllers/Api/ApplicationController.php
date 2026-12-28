@@ -269,8 +269,7 @@ class ApplicationController extends Controller
 
         // Stop PM2 process for Node.js apps
         if ($application->type === 'nodejs' && ($processName = $this->pm2ProcessName($application)) !== null) {
-            $sshService->execute('pm2 delete '.escapeshellarg($processName).' 2>/dev/null || true');
-            $sshService->execute('pm2 save 2>/dev/null || true');
+            $sshService->execute($application->buildPm2DeleteCommand($processName));
         }
 
         // Remove the deployment directory, but only if it is a safe,

@@ -460,21 +460,43 @@ SCRIPT;
     }
 
     /**
+     * pm2 is typically installed via nvm and is not on the PATH of a
+     * non-interactive SSH session. Must run in the same command as pm2.
+     */
+    private const NVM_SETUP = [
+        'export NVM_DIR="$HOME/.nvm"',
+        '[ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"',
+        '[ -s "/usr/local/nvm/nvm.sh" ] && \\. "/usr/local/nvm/nvm.sh"',
+    ];
+
+    /**
+     * Build the command that stops a PM2 process and forgets it. A process
+     * that is not there is not an error.
+     */
+    public function buildPm2DeleteCommand(string $processName): string
+    {
+        $parts = self::NVM_SETUP;
+
+        if (! empty($this->node_version)) {
+            $parts[] = 'nvm use '.escapeshellarg($this->node_version).' >/dev/null 2>&1';
+        }
+
+        $parts[] = 'pm2 delete '.escapeshellarg($processName).' 2>/dev/null';
+        $parts[] = 'pm2 save 2>/dev/null || true';
+
+        return implode('; ', $parts);
+    }
+
+    /**
      * Build the command that restarts (or starts) the PM2 process for this app.
-     * Sources nvm first: pm2 is typically installed via nvm and is not on the
-     * PATH of a non-interactive SSH session. Used after atomic release
-     * activation and after rollbacks.
+     * Used after atomic release activation and after rollbacks.
      */
     public function buildPm2RestartCommand(): string
     {
         $appName = Str::slug($this->name);
         $workingDir = $this->usesAtomicDeployments() ? $this->getCurrentPath() : $this->deploy_path;
 
-        $parts = [
-            'export NVM_DIR="$HOME/.nvm"',
-            '[ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"',
-            '[ -s "/usr/local/nvm/nvm.sh" ] && \\. "/usr/local/nvm/nvm.sh"',
-        ];
+        $parts = self::NVM_SETUP;
 
         if (! empty($this->node_version)) {
             $parts[] = "nvm use {$this->node_version} || nvm install {$this->node_version}";

@@ -6,6 +6,7 @@ use App\Models\Application;
 use App\Services\NginxService;
 use App\Services\SSHService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -19,7 +20,7 @@ class Pm2RemovalShellSafetyTest extends TestCase
     use RefreshDatabase;
 
     /** @return array<int, array<int, string>> arguments of every "pm2 delete" call */
-    private function deleteAppNamed(string $name, string $dir): array
+    private function deleteAppNamed(string $name, string $dir, ?string $nodeVersion = null): array
     {
         $commands = [];
         $this->mock(NginxService::class)->shouldReceive('remove')->andReturn(true);
@@ -34,14 +35,17 @@ class Pm2RemovalShellSafetyTest extends TestCase
         });
 
         $user = $this->createOrgUser();
-        $app = Application::factory()->create(['type' => 'nodejs', 'name' => $name]);
+        $app = Application::factory()->create(['type' => 'nodejs', 'name' => $name, 'node_version' => $nodeVersion]);
         $this->actingAs($user)->deleteJson("/api/applications/{$app->id}?delete_files=1")->assertNoContent();
 
         // One line per call, arguments separated by a unit separator.
-        file_put_contents("{$dir}/pm2", "#!/bin/sh\nfor a in \"\$@\"; do printf '%s\\037' \"\$a\" >> '{$dir}/calls'; done; echo >> '{$dir}/calls'\n");
-        chmod("{$dir}/pm2", 0755);
-        foreach (array_filter($commands, fn ($c) => str_starts_with($c, 'pm2 ')) as $command) {
-            exec('cd '.escapeshellarg($dir).' && PATH='.escapeshellarg($dir).':$PATH sh -c '.escapeshellarg($command));
+        // Like on a real server, only nvm puts pm2 on the PATH.
+        mkdir("{$dir}/.nvm/bin", recursive: true);
+        file_put_contents("{$dir}/.nvm/nvm.sh", "PATH='{$dir}/.nvm/bin':\$PATH\nnvm() { echo \"\$*\" >> '{$dir}/nvm-calls'; }\n");
+        file_put_contents("{$dir}/.nvm/bin/pm2", "#!/bin/sh\nfor a in \"\$@\"; do printf '%s\\037' \"\$a\" >> '{$dir}/calls'; done; echo >> '{$dir}/calls'\n");
+        chmod("{$dir}/.nvm/bin/pm2", 0755);
+        foreach (array_filter($commands, fn ($c) => str_contains($c, 'pm2 ')) as $command) {
+            exec('cd '.escapeshellarg($dir).' && HOME='.escapeshellarg($dir).' sh -c '.escapeshellarg($command));
         }
 
         $calls = array_map(
@@ -79,8 +83,20 @@ class Pm2RemovalShellSafetyTest extends TestCase
             $this->assertSame($expected === null ? [] : [['delete', $expected]], $calls);
             $this->assertFileDoesNotExist("{$dir}/injected");
         } finally {
-            array_map('unlink', glob("{$dir}/*"));
-            rmdir($dir);
+            File::deleteDirectory($dir);
+        }
+    }
+
+    public function test_the_node_version_of_the_application_is_selected_first(): void
+    {
+        $dir = sys_get_temp_dir().'/pm2-'.uniqid();
+        mkdir($dir);
+
+        try {
+            $this->assertSame([['delete', 'shop']], $this->deleteAppNamed('shop', $dir, '20'));
+            $this->assertSame("use 20\n", file_get_contents("{$dir}/nvm-calls"));
+        } finally {
+            File::deleteDirectory($dir);
         }
     }
 }
