@@ -17,6 +17,7 @@ use App\Services\SSHService;
 use App\Support\CurrentOrganization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class ApplicationController extends Controller
@@ -267,9 +268,8 @@ class ApplicationController extends Controller
         $deployPath = $application->deploy_path;
 
         // Stop PM2 process for Node.js apps
-        if ($application->type === 'nodejs') {
-            $appName = $application->name;
-            $sshService->execute("pm2 delete {$appName} 2>/dev/null || true");
+        if ($application->type === 'nodejs' && ($processName = $this->pm2ProcessName($application)) !== null) {
+            $sshService->execute('pm2 delete '.escapeshellarg($processName).' 2>/dev/null || true');
             $sshService->execute('pm2 save 2>/dev/null || true');
         }
 
@@ -280,6 +280,19 @@ class ApplicationController extends Controller
         }
 
         $sshService->disconnect();
+    }
+
+    /**
+     * The name the deploy scripts start the process under. A slug holds only
+     * letters, digits and dashes and never starts with a dash, so it cannot be
+     * read as an option. PM2 gives "all" and plain numbers (process ids) a
+     * special meaning that would hit other applications, so those are refused.
+     */
+    private function pm2ProcessName(Application $application): ?string
+    {
+        $name = Str::slug($application->name);
+
+        return $name === '' || $name === 'all' || ctype_digit($name) ? null : $name;
     }
 
     /**
