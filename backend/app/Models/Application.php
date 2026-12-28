@@ -687,6 +687,31 @@ SCRIPT;
     }
 
     /**
+     * The newest successful deployment that is older than the given live
+     * release: what "roll back to previous" means. Picking the newest one
+     * that is not active would jump forward again after a first rollback.
+     *
+     * reorder() matters: deployments() is already sorted newest first, and a
+     * further orderBy() would only break ties.
+     */
+    public function deploymentBefore(?string $liveReleasePath): ?Deployment
+    {
+        // Rollbacks reuse the path of the release they activate, so the
+        // earliest record of the path is the deploy that built it.
+        $builtBy = $liveReleasePath
+            ? $this->deployments()->where('release_path', $liveReleasePath)->reorder('id')->first()
+            : null;
+
+        return $this->deployments()
+            ->where('status', 'success')
+            ->whereNotNull('release_path')
+            ->when($liveReleasePath, fn ($query) => $query->where('release_path', '!=', $liveReleasePath))
+            ->when($builtBy, fn ($query) => $query->where('id', '<', $builtBy->id))
+            ->reorder('id', 'desc')
+            ->first();
+    }
+
+    /**
      * Get deployments available for rollback (successful, with existing release directories).
      */
     public function rollbackableDeployments()

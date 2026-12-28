@@ -128,13 +128,7 @@ class RollbackController extends Controller
                 ], 422);
             }
 
-            // Find the previous successful deployment
-            $previousDeployment = $application->deployments()
-                ->where('status', 'success')
-                ->where('id', '!=', $currentDeployment->id)
-                ->whereNotNull('release_path')
-                ->orderByDesc('created_at')
-                ->first();
+            $previousDeployment = $application->deploymentBefore($currentDeployment->release_path);
 
             if (! $previousDeployment) {
                 return response()->json([
