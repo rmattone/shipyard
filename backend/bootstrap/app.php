@@ -1,9 +1,11 @@
 <?php
 
+use App\Http\Middleware\AuthenticateFromSessionCookie;
 use App\Http\Middleware\AuthorizeOrganizationWrites;
 use App\Http\Middleware\EnsureInstallationAdmin;
 use App\Http\Middleware\EnsureOrganizationRole;
 use App\Http\Middleware\SetOrganizationContext;
+use App\Support\SessionCookie;
 use Illuminate\Auth\Middleware\EnsureEmailIsVerified;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -19,7 +21,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Read before cookies are decrypted, and by routes without sessions
+        $middleware->encryptCookies(except: [SessionCookie::NAME]);
+
         $middleware->api(prepend: [
+            AuthenticateFromSessionCookie::class,
             EnsureFrontendRequestsAreStateful::class,
         ]);
 

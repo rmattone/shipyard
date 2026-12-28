@@ -7,8 +7,10 @@ use App\Models\Server;
 use App\Models\TerminalSession;
 use App\Services\TerminalService;
 use App\Support\CurrentOrganization;
+use App\Support\Ssh\InteractiveSSH2;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Redis;
+use Mockery;
 use Tests\TestCase;
 
 /**
@@ -138,5 +140,44 @@ class TerminalStreamTest extends TestCase
         $this->assertSame('ended', $fresh->status);
         $this->assertSame('ssh_failed', $fresh->ended_reason);
         $this->assertNotNull($fresh->ended_at);
+    }
+
+    public function test_an_open_stream_ends_when_the_holder_loses_the_role(): void
+    {
+        [$user, $session] = $this->makeSession();
+        $organization = $session->server->organization;
+
+        Redis::shouldReceive('rpop')->andReturn(null);
+        Redis::shouldReceive('del')->once()->andReturn(1);
+
+        $started = microtime(true);
+        $ssh = Mockery::mock(InteractiveSSH2::class);
+        $ssh->shouldReceive('read')->andReturnUsing(function () use ($organization, $user) {
+            // Access goes away while the shell is running.
+            $organization->users()->detach($user->id);
+            usleep(20000);
+
+            return '';
+        });
+        // Backstop so the loop ends (shell_exited) if nothing revokes it.
+        $ssh->shouldReceive('isTimeout')->andReturnUsing(fn () => microtime(true) - $started < 4);
+        $ssh->shouldReceive('disconnect')->once();
+
+        $this->partialMock(TerminalService::class, function ($mock) use ($ssh) {
+            $mock->shouldReceive('open')->once()->andReturn($ssh);
+        });
+
+        $response = $this->get($this->streamUrl($user, 'terminal-sessions', $session->id));
+        $response->assertOk();
+
+        $level = ob_get_level();
+        $response->sendContent();
+        while (ob_get_level() < $level) {
+            ob_start();
+        }
+
+        $fresh = $session->fresh();
+        $this->assertSame('ended', $fresh->status);
+        $this->assertSame('access_revoked', $fresh->ended_reason);
     }
 }

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\OrganizationInvitation;
 use App\Models\User;
+use App\Support\SessionCookie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -89,9 +90,8 @@ class InvitationController extends Controller
         $invitation->delete();
 
         // Mirror the login response so the frontend can sign in directly.
-        return response()->json([
+        return SessionCookie::signIn($request, $user->issueAuthToken(), [
             'user' => $user,
-            'token' => $user->issueAuthToken(),
             'organization' => ['id' => $organization->id, 'name' => $organization->name],
         ], 201);
     }

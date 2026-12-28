@@ -166,8 +166,8 @@ SQL;
         $command = $this->buildCommand($database, $sql);
         $result = $ssh->execute($command);
 
-        if (! $result['success'] && ! str_contains($result['output'], 'already exists')) {
-            throw new RuntimeException('Failed to create user: '.$result['output']);
+        if (! $result['success']) {
+            throw new RuntimeException('Failed to create user: '.$result['output'], $result['exit_code']);
         }
 
         return true;
@@ -180,7 +180,7 @@ SQL;
         $result = $ssh->execute($command);
 
         if (! $result['success']) {
-            throw new RuntimeException('Failed to drop user: '.$result['output']);
+            throw new RuntimeException('Failed to drop user: '.$result['output'], $result['exit_code']);
         }
 
         return true;

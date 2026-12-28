@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useNavigate } from 'react-router-dom'
-import { serversApi, applicationsApi, tagsApi, Server, Application, Deployment, Tag } from '../../services/api'
+import { serversApi, applicationsApi, tagsApi, Server, ServerApplicationsPage, Tag } from '../../services/api'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -28,15 +28,13 @@ import {
 import { formatDistanceToNow, format } from 'date-fns'
 import { getAvatarColor } from '@/lib/utils'
 
-interface AppWithLastDeploy extends Application {
-  last_deployment?: Deployment | null
-}
-
 export default function ServerOverview() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const [server, setServer] = useState<Server | null>(null)
-  const [applications, setApplications] = useState<AppWithLastDeploy[]>([])
+  const [apps, setApps] = useState<ServerApplicationsPage | null>(null)
+  const [appsError, setAppsError] = useState(false)
+  const [loadingApps, setLoadingApps] = useState(false)
   const [loading, setLoading] = useState(true)
   const [testing, setTesting] = useState(false)
   const [serverTags, setServerTags] = useState<Tag[]>([])
@@ -46,42 +44,46 @@ export default function ServerOverview() {
   // Shared between the vitals strip and the history chart: tap a vital, see its trend.
   const [metric, setMetric] = useState<MetricKey>('cpu')
 
-  const loadData = async () => {
+  // Only the answer to the newest request may change the list
+  const appsRequest = useRef(0)
+
+  const loadApplications = async (page: number, tagIds: number[]) => {
     if (!id) return
+    const request = ++appsRequest.current
+    setLoadingApps(true)
     try {
-      const [serverRes, appsRes, tagsRes] = await Promise.all([
-        serversApi.get(parseInt(id)),
-        applicationsApi.list(),
-        tagsApi.list(parseInt(id)),
-      ])
-
-      setServer(serverRes.data)
-      setServerTags(tagsRes.data)
-      const serverApps = appsRes.data.filter(app => app.server_id === parseInt(id))
-
-      // Load last deployment for each app
-      const appsWithDeploys = await Promise.all(
-        serverApps.map(async (app) => {
-          try {
-            const deploymentsRes = await applicationsApi.getDeployments(app.id)
-            const lastDeploy = deploymentsRes.data.data[0] || null
-            return { ...app, last_deployment: lastDeploy }
-          } catch {
-            return { ...app, last_deployment: null }
-          }
-        })
-      )
-
-      setApplications(appsWithDeploys)
+      const { data } = await applicationsApi.listForServer(parseInt(id), { page, tagIds })
+      if (request === appsRequest.current) {
+        setApps(data)
+        setAppsError(false)
+      }
     } catch {
-      // Handle error
+      if (request === appsRequest.current) setAppsError(true)
     } finally {
-      setLoading(false)
+      if (request === appsRequest.current) setLoadingApps(false)
     }
   }
 
   useEffect(() => {
-    loadData()
+    if (!id) return
+    const serverId = parseInt(id)
+    let current = true
+    setLoading(true)
+    setSelectedTagIds([])
+    setApps(null)
+
+    Promise.all([
+      serversApi.get(serverId).then(({ data }) => { if (current) setServer(data) }),
+      tagsApi.list(serverId).then(({ data }) => { if (current) setServerTags(data) }),
+      loadApplications(1, []),
+    ])
+      .catch(() => {
+        // A missing server is shown by the page itself
+      })
+      .finally(() => { if (current) setLoading(false) })
+
+    return () => { current = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a different server is the only reason to start over
   }, [id])
 
   const handleImportApps = async () => {
@@ -97,7 +99,7 @@ export default function ServerOverview() {
         toast.info(skipped > 0 ? `No new apps found (${skipped} skipped)` : 'No existing apps found on this server')
       } else {
         toast.success(`Imported ${imported} app${imported === 1 ? '' : 's'}${skipped > 0 ? ` (${skipped} skipped)` : ''}`)
-        loadData()
+        loadApplications(1, selectedTagIds)
       }
 
       const warnings = res.data.warnings ?? []
@@ -148,25 +150,18 @@ export default function ServerOverview() {
     return match ? match[1] : url
   }
 
+  const filterByTags = (tagIds: number[]) => {
+    setSelectedTagIds(tagIds)
+    loadApplications(1, tagIds)
+  }
+
   const toggleTagFilter = (tagId: number) => {
-    if (selectedTagIds.includes(tagId)) {
-      setSelectedTagIds(selectedTagIds.filter(id => id !== tagId))
-    } else {
-      setSelectedTagIds([...selectedTagIds, tagId])
-    }
+    filterByTags(selectedTagIds.includes(tagId)
+      ? selectedTagIds.filter(id => id !== tagId)
+      : [...selectedTagIds, tagId])
   }
 
-  const clearTagFilters = () => {
-    setSelectedTagIds([])
-  }
-
-  // Filter apps based on selected tags (AND logic - must have ALL selected tags)
-  const filteredApplications = selectedTagIds.length === 0
-    ? applications
-    : applications.filter(app => {
-        const appTagIds = app.tags?.map(t => t.id) || []
-        return selectedTagIds.every(tagId => appTagIds.includes(tagId))
-      })
+  const clearTagFilters = () => filterByTags([])
 
   if (loading) {
     return (
@@ -194,8 +189,9 @@ export default function ServerOverview() {
     )
   }
 
-  const activeApps = filteredApplications.filter(a => a.status === 'active').length
-  const failedApps = filteredApplications.filter(a => a.status === 'failed').length
+  const applications = apps?.data ?? []
+  const activeApps = apps?.active ?? 0
+  const failedApps = apps?.failed ?? 0
 
   const addressLine = server.is_local
     ? 'Local execution'
@@ -271,12 +267,14 @@ export default function ServerOverview() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="font-semibold">Applications</h2>
-            <p className="text-xs tabular-nums text-muted-foreground">
-              {selectedTagIds.length > 0 ? `${filteredApplications.length} of ${applications.length}` : applications.length}
-              {' '}{applications.length === 1 ? 'application' : 'applications'}
-              {activeApps > 0 && <> · <span className="text-emerald-700 dark:text-emerald-400">{activeApps} active</span></>}
-              {failedApps > 0 && <> · <span className="text-red-700 dark:text-red-400">{failedApps} failed</span></>}
-            </p>
+            {!appsError && (
+              <p className="text-xs tabular-nums text-muted-foreground">
+                {selectedTagIds.length > 0 ? `${apps?.total ?? 0} of ${apps?.server_total ?? 0}` : apps?.total ?? 0}
+                {' '}{apps?.server_total === 1 ? 'application' : 'applications'}
+                {activeApps > 0 && <> · <span className="text-emerald-700 dark:text-emerald-400">{activeApps} active</span></>}
+                {failedApps > 0 && <> · <span className="text-red-700 dark:text-red-400">{failedApps} failed</span></>}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-1">
             <Button variant="ghost" size="sm" onClick={handleImportApps} disabled={importing}>
@@ -310,7 +308,14 @@ export default function ServerOverview() {
           </div>
         )}
 
-        {filteredApplications.length === 0 ? (
+        {appsError ? (
+          <div className="p-10 text-center" role="alert">
+            <p className="font-medium">Could not load the applications</p>
+            <Button variant="outline" className="mt-4" onClick={() => loadApplications(1, selectedTagIds)} disabled={loadingApps}>
+              Try again
+            </Button>
+          </div>
+        ) : applications.length === 0 ? (
           <div className="p-10 text-center">
             <CubeIcon className="mx-auto mb-4 h-12 w-12 text-muted-foreground" />
             {selectedTagIds.length > 0 ? (
@@ -339,7 +344,7 @@ export default function ServerOverview() {
           </div>
         ) : (
           <div className="divide-y">
-            {filteredApplications.map((app) => {
+            {applications.map((app) => {
               const color = getAvatarColor(app.name)
               return (
                 <div key={app.id} className="row-link group flex items-center gap-4 p-4">
@@ -394,6 +399,30 @@ export default function ServerOverview() {
                 </div>
               )
             })}
+          </div>
+        )}
+
+        {apps && !appsError && apps.last_page > 1 && (
+          <div className="flex items-center justify-between gap-3 border-t p-3">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loadingApps || apps.current_page <= 1}
+              onClick={() => loadApplications(apps.current_page - 1, selectedTagIds)}
+            >
+              Previous
+            </Button>
+            <span className="text-xs tabular-nums text-muted-foreground">
+              Page {apps.current_page} of {apps.last_page}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loadingApps || apps.current_page >= apps.last_page}
+              onClick={() => loadApplications(apps.current_page + 1, selectedTagIds)}
+            >
+              Next
+            </Button>
           </div>
         )}
       </Card>

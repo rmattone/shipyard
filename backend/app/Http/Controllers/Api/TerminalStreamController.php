@@ -81,7 +81,9 @@ class TerminalStreamController extends Controller
 
         $sessionId = $terminalSession->id;
 
-        $response = new StreamedResponse(function () use ($sessionId) {
+        $sessionIsValid = QueryTokenAuth::sessionCheck($request);
+
+        $response = new StreamedResponse(function () use ($sessionId, $sessionIsValid) {
             // Drain output buffers so events reach the client immediately.
             // Stops at the first buffer that refuses to close (zlib
             // compression, the test harness) rather than spinning.
@@ -120,10 +122,15 @@ class TerminalStreamController extends Controller
             $lastActivity = time();
             $lastPing = time();
             $lastTouch = time();
+            $lastAccessCheck = time();
             $reason = 'connection_error';
 
             try {
                 while (true) {
+                    if (! $sessionIsValid()) {
+                        $reason = 'session_revoked';
+                        break;
+                    }
                     if (connection_aborted()) {
                         $reason = 'client_disconnected';
                         break;
@@ -135,6 +142,16 @@ class TerminalStreamController extends Controller
                     if (time() - $lastActivity > TerminalService::IDLE_TIMEOUT) {
                         $reason = 'idle_timeout';
                         break;
+                    }
+
+                    // The gate above only ran once; end the shell as soon as
+                    // the holder loses the role in the server's organization.
+                    if (time() - $lastAccessCheck >= TerminalService::ACCESS_CHECK_INTERVAL) {
+                        if (! $session->holderHasAccess()) {
+                            $reason = 'access_revoked';
+                            break;
+                        }
+                        $lastAccessCheck = time();
                     }
 
                     // Drain queued input (FIFO: LPUSH producer, RPOP here).

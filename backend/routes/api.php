@@ -27,6 +27,7 @@ use App\Http\Controllers\Api\OrganizationMemberController;
 use App\Http\Controllers\Api\PhpUpdateController;
 use App\Http\Controllers\Api\RollbackController;
 use App\Http\Controllers\Api\ScheduledTaskController;
+use App\Http\Controllers\Api\ServerApplicationController;
 use App\Http\Controllers\Api\ServerController;
 use App\Http\Controllers\Api\ServerSshKeyController;
 use App\Http\Controllers\Api\ServerUserController;
@@ -38,18 +39,23 @@ use App\Http\Controllers\Api\TagController;
 use App\Http\Controllers\Api\TerminalController;
 use App\Http\Controllers\Api\TerminalStreamController;
 use App\Http\Controllers\Api\WebhookController;
+use App\Support\MissingStream;
 use Illuminate\Support\Facades\Route;
 
 // Public routes (login is strictly throttled per IP and per account on top of the api limiter)
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
 // Webhook route (validated by secret)
-Route::post('/webhook/{application}', [WebhookController::class, 'handle']);
+Route::post('/webhook/{application}', [WebhookController::class, 'handle'])
+    ->missing(fn () => app(WebhookController::class)->refuse());
 
 // SSE streaming routes (auth handled via a single-use query param ticket)
-Route::get('/deployments/{deployment}/stream', [DeploymentStreamController::class, 'stream']);
-Route::get('/database-installations/{installation}/stream', [DatabaseInstallationStreamController::class, 'stream']);
-Route::get('/terminal-sessions/{terminalSession}/stream', [TerminalStreamController::class, 'stream']);
+Route::get('/deployments/{deployment}/stream', [DeploymentStreamController::class, 'stream'])
+    ->missing(fn ($request) => MissingStream::refuse($request));
+Route::get('/database-installations/{installation}/stream', [DatabaseInstallationStreamController::class, 'stream'])
+    ->missing(fn ($request) => MissingStream::refuse($request));
+Route::get('/terminal-sessions/{terminalSession}/stream', [TerminalStreamController::class, 'stream'])
+    ->missing(fn ($request) => MissingStream::refuse($request));
 // ->missing() closes the existence oracle: without it, a nonexistent run
 // id 404s before the controller's own auth checks ever run, letting a
 // request with no credentials at all distinguish "id doesn't exist" (404)
@@ -128,6 +134,7 @@ Route::middleware(['auth:sanctum', 'org.context', 'org.writes'])->group(function
     });
 
     // Tags (server-scoped)
+    Route::get('/servers/{server}/applications', [ServerApplicationController::class, 'index']);
     Route::get('/servers/{server}/tags', [TagController::class, 'index']);
     Route::post('/servers/{server}/tags', [TagController::class, 'store']);
     Route::put('/servers/{server}/tags/{tag}', [TagController::class, 'update']);
@@ -143,6 +150,7 @@ Route::middleware(['auth:sanctum', 'org.context', 'org.writes'])->group(function
     // Daemons (server-scoped systemd-managed processes)
     Route::get('/servers/{server}/daemons', [DaemonController::class, 'index']);
     Route::post('/servers/{server}/daemons', [DaemonController::class, 'store']);
+    Route::get('/servers/{server}/daemons/status', [DaemonController::class, 'statuses']); // before {daemon}
     Route::get('/servers/{server}/daemons/{daemon}', [DaemonController::class, 'show']);
     Route::get('/servers/{server}/daemons/{daemon}/status', [DaemonController::class, 'status']);
     Route::get('/servers/{server}/daemons/{daemon}/output', [DaemonController::class, 'output']);
@@ -277,6 +285,7 @@ Route::middleware(['auth:sanctum', 'org.context', 'org.writes'])->group(function
     // Nginx configuration
     Route::get('/applications/{application}/nginx', [NginxController::class, 'show']);
     Route::put('/applications/{application}/nginx', [NginxController::class, 'update']);
+    Route::post('/applications/{application}/nginx/publish', [NginxController::class, 'publish']);
 
     // Logs
     Route::get('/applications/{application}/logs', [LogController::class, 'index']);

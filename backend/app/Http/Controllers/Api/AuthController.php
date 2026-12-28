@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\SessionCookie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -29,11 +30,8 @@ class AuthController extends Controller
             ]);
         }
 
-        $token = $user->issueAuthToken();
-
-        return response()->json([
+        return SessionCookie::signIn($request, $user->issueAuthToken(), [
             'user' => $this->userPayload($user),
-            'token' => $token,
         ]);
     }
 
@@ -43,7 +41,7 @@ class AuthController extends Controller
 
         return response()->json([
             'message' => 'Logged out successfully',
-        ]);
+        ])->withCookie(SessionCookie::forget($request));
     }
 
     public function user(Request $request): JsonResponse

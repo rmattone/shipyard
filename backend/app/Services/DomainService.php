@@ -81,8 +81,7 @@ class DomainService
             }
         }
 
-        // Sync nginx configuration
-        $this->syncNginxConfig($application->fresh());
+        $this->publishSavedChange($application, 'The domain was removed from ShipYard');
 
         return true;
     }
@@ -109,9 +108,22 @@ class DomainService
 
         // Sync nginx so the served config reflects the change (and stale
         // domain-named config files from the old naming get cleaned up)
-        $this->syncNginxConfig($application->fresh());
+        $this->publishSavedChange($application, 'The primary domain was changed');
 
         return $result;
+    }
+
+    /**
+     * Publish a change that is already saved. A failure does not undo it, so
+     * the message has to say that only the server is behind.
+     */
+    private function publishSavedChange(Application $application, string $change): void
+    {
+        try {
+            $this->syncNginxConfig($application->fresh());
+        } catch (RuntimeException $e) {
+            throw new RuntimeException("{$change}, but the server still uses the previous Nginx configuration. Publish it again from the application page. {$e->getMessage()}", 0, $e);
+        }
     }
 
     /**

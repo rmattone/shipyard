@@ -16,6 +16,12 @@ class WebhookController extends Controller
         private WebhookHandlerFactory $handlerFactory
     ) {}
 
+    /** Also the answer for an application that does not exist (routes/api.php). */
+    public function refuse(): JsonResponse
+    {
+        return response()->json(['message' => 'Invalid webhook signature'], 401);
+    }
+
     public function handle(Request $request, Application $application): JsonResponse
     {
         // Pick the handler for this application's git provider (GitLab token,
@@ -23,7 +29,7 @@ class WebhookController extends Controller
         $handler = $this->handlerFactory->for($application);
 
         if (! $handler->validate($request, $application)) {
-            return response()->json(['message' => 'Invalid webhook signature'], 401);
+            return $this->refuse();
         }
 
         try {
@@ -43,38 +49,40 @@ class WebhookController extends Controller
             ]);
         }
 
-        // Skip (with 200, so the git provider does not retry) when a
-        // deployment is already in flight for this application
-        if ($application->hasDeploymentInProgress()) {
-            return response()->json([
-                'message' => 'A deployment is already pending or running, skipping this push.',
+        return $application->lockForDeployment(function () use ($application, $webhookData) {
+            // Skip (with 200, so the git provider does not retry) when a
+            // deployment is already in flight for this application
+            if ($application->hasDeploymentInProgress()) {
+                return response()->json([
+                    'message' => 'A deployment is already pending or running, skipping this push.',
+                ]);
+            }
+
+            // For atomic deployments, generate release_id and release_path
+            $releaseId = null;
+            $releasePath = null;
+            if ($application->usesAtomicDeployments()) {
+                $releaseId = Deployment::generateReleaseId();
+                $releasePath = "{$application->getReleasesPath()}/{$releaseId}";
+            }
+
+            $deployment = Deployment::create([
+                'application_id' => $application->id,
+                'commit_hash' => $webhookData['commit_hash'],
+                'commit_message' => $webhookData['commit_message'] ? substr($webhookData['commit_message'], 0, 255) : null,
+                'status' => 'pending',
+                'type' => 'deploy',
+                'release_id' => $releaseId,
+                'release_path' => $releasePath,
             ]);
-        }
 
-        // For atomic deployments, generate release_id and release_path
-        $releaseId = null;
-        $releasePath = null;
-        if ($application->usesAtomicDeployments()) {
-            $releaseId = Deployment::generateReleaseId();
-            $releasePath = "{$application->getReleasesPath()}/{$releaseId}";
-        }
+            ProcessDeployment::dispatch($deployment)->afterCommit();
 
-        $deployment = Deployment::create([
-            'application_id' => $application->id,
-            'commit_hash' => $webhookData['commit_hash'],
-            'commit_message' => $webhookData['commit_message'] ? substr($webhookData['commit_message'], 0, 255) : null,
-            'status' => 'pending',
-            'type' => 'deploy',
-            'release_id' => $releaseId,
-            'release_path' => $releasePath,
-        ]);
-
-        ProcessDeployment::dispatch($deployment);
-
-        return response()->json([
-            'message' => 'Deployment queued',
-            'commit' => $webhookData['commit_hash'],
-            'deployment_id' => $deployment->id,
-        ]);
+            return response()->json([
+                'message' => 'Deployment queued',
+                'commit' => $webhookData['commit_hash'],
+                'deployment_id' => $deployment->id,
+            ]);
+        });
     }
 }

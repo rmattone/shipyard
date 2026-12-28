@@ -17,7 +17,7 @@ class GitProviderFactory extends Factory
             'organization_id' => fn () => CurrentOrganization::id() ?? Organization::factory(),
             'name' => fake()->company().' GitLab',
             'type' => 'gitlab',
-            'host' => 'https://gitlab.com',
+            'host' => 'gitlab.com',
             'access_token' => 'glpat-test-token',
             'username' => fake()->userName(),
             'is_default' => false,
@@ -28,7 +28,7 @@ class GitProviderFactory extends Factory
     {
         return $this->state(fn (array $attributes) => [
             'type' => 'github',
-            'host' => 'https://github.com',
+            'host' => 'github.com',
             'access_token' => 'ghp_test-token',
         ]);
     }

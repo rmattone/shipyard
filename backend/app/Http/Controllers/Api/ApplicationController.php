@@ -9,6 +9,7 @@ use App\Jobs\ProcessScheduledTaskRemoval;
 use App\Models\Application;
 use App\Models\Deployment;
 use App\Models\Server;
+use App\Rules\DomainName;
 use App\Services\ApplicationImportService;
 use App\Services\CertbotService;
 use App\Services\DomainDnsService;
@@ -18,6 +19,7 @@ use App\Support\CurrentOrganization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class ApplicationController extends Controller
@@ -70,7 +72,7 @@ class ApplicationController extends Controller
             'node_version' => ['nullable', 'string', 'max:50', 'regex:/^[A-Za-z0-9._-]+$/'],
             'port' => 'nullable|integer|min:1|max:65535',
             'php_version' => ['nullable', 'string', 'regex:/^\d+\.\d+$/'],
-            'domain' => 'nullable|string|max:255',
+            'domain' => ['nullable', 'string', 'max:255', new DomainName],
             'repository_url' => 'required|string|max:255',
             'branch' => 'nullable|string|max:255',
             'deploy_path' => ['nullable', 'string', 'max:255', $this->deployPathRule()],
@@ -111,7 +113,8 @@ class ApplicationController extends Controller
             try {
                 $this->nginxService->deploy($application);
             } catch (\Exception $e) {
-                // Log but don't fail - nginx config can be deployed later
+                // The application is registered either way; nginx_status
+                // tells the client that the site still has to be published.
                 report($e);
             }
         }
@@ -156,7 +159,7 @@ class ApplicationController extends Controller
             'node_version' => ['nullable', 'string', 'max:50', 'regex:/^[A-Za-z0-9._-]+$/'],
             'port' => 'nullable|integer|min:1|max:65535',
             'php_version' => ['nullable', 'string', 'regex:/^\d+\.\d+$/'],
-            'domain' => 'sometimes|required|string|max:255',
+            'domain' => ['sometimes', 'required', 'string', 'max:255', new DomainName],
             'repository_url' => 'sometimes|required|string|max:255',
             'branch' => 'nullable|string|max:255',
             'deploy_path' => ['sometimes', 'required', 'string', 'max:255', $this->deployPathRule()],
@@ -202,8 +205,9 @@ class ApplicationController extends Controller
                 // Redeploy (config files are named per app id); pass the old
                 // domain so a config deployed under the previous domain-based
                 // naming gets cleaned up.
-                $this->nginxService->deploy($application->fresh(['domains']), [$oldDomain]);
+                $this->nginxService->deploy($application->load('domains'), [$oldDomain]);
             } catch (\Exception $e) {
+                // Saved here, but not served yet: see nginx_status
                 report($e);
             }
         }
@@ -279,10 +283,8 @@ class ApplicationController extends Controller
         $deployPath = $application->deploy_path;
 
         // Stop PM2 process for Node.js apps
-        if ($application->type === 'nodejs') {
-            $appName = $application->name;
-            $sshService->execute("pm2 delete {$appName} 2>/dev/null || true");
-            $sshService->execute('pm2 save 2>/dev/null || true');
+        if ($application->type === 'nodejs' && ($processName = $this->pm2ProcessName($application)) !== null) {
+            $sshService->execute($application->buildPm2DeleteCommand($processName));
         }
 
         // Remove the deployment directory, but only if it is a safe,
@@ -298,6 +300,19 @@ class ApplicationController extends Controller
         if (! $result['success']) {
             throw new \RuntimeException('The application files could not be removed: '.trim($result['output']));
         }
+    }
+
+    /**
+     * The name the deploy scripts start the process under. A slug holds only
+     * letters, digits and dashes and never starts with a dash, so it cannot be
+     * read as an option. PM2 gives "all" and plain numbers (process ids) a
+     * special meaning that would hit other applications, so those are refused.
+     */
+    private function pm2ProcessName(Application $application): ?string
+    {
+        $name = Str::slug($application->name);
+
+        return $name === '' || $name === 'all' || ctype_digit($name) ? null : $name;
     }
 
     /**
@@ -355,37 +370,39 @@ class ApplicationController extends Controller
             'commit_hash' => 'nullable|string|max:40',
         ]);
 
-        if ($application->hasDeploymentInProgress()) {
+        return $application->lockForDeployment(function () use ($request, $application) {
+            if ($application->hasDeploymentInProgress()) {
+                return response()->json([
+                    'message' => 'A deployment is already pending or running for this application.',
+                ], 409);
+            }
+
+            // For atomic deployments, generate release_id and release_path
+            $releaseId = null;
+            $releasePath = null;
+            if ($application->usesAtomicDeployments()) {
+                $releaseId = Deployment::generateReleaseId();
+                $releasePath = "{$application->getReleasesPath()}/{$releaseId}";
+            }
+
+            // Create deployment record immediately so we can return its ID
+            $deployment = Deployment::create([
+                'application_id' => $application->id,
+                'commit_hash' => $request->input('commit_hash'),
+                'commit_message' => $request->input('commit_message'),
+                'status' => 'pending',
+                'type' => 'deploy',
+                'release_id' => $releaseId,
+                'release_path' => $releasePath,
+            ]);
+
+            ProcessDeployment::dispatch($deployment)->afterCommit();
+
             return response()->json([
-                'message' => 'A deployment is already pending or running for this application.',
-            ], 409);
-        }
-
-        // For atomic deployments, generate release_id and release_path
-        $releaseId = null;
-        $releasePath = null;
-        if ($application->usesAtomicDeployments()) {
-            $releaseId = Deployment::generateReleaseId();
-            $releasePath = "{$application->getReleasesPath()}/{$releaseId}";
-        }
-
-        // Create deployment record immediately so we can return its ID
-        $deployment = Deployment::create([
-            'application_id' => $application->id,
-            'commit_hash' => $request->input('commit_hash'),
-            'commit_message' => $request->input('commit_message'),
-            'status' => 'pending',
-            'type' => 'deploy',
-            'release_id' => $releaseId,
-            'release_path' => $releasePath,
-        ]);
-
-        ProcessDeployment::dispatch($deployment);
-
-        return response()->json([
-            'message' => 'Deployment queued successfully',
-            'deployment_id' => $deployment->id,
-        ]);
+                'message' => 'Deployment queued successfully',
+                'deployment_id' => $deployment->id,
+            ]);
+        });
     }
 
     public function setupSsl(Request $request, Application $application): JsonResponse

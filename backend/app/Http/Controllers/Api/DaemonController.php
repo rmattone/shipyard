@@ -77,6 +77,25 @@ class DaemonController extends Controller
         return response()->json($daemon);
     }
 
+    /**
+     * Live state of all installed daemons of the server, keyed by id. One
+     * SSH connection, however many there are.
+     */
+    public function statuses(Request $request, Server $server, SystemdService $systemdService): JsonResponse
+    {
+        $daemons = $server->daemons()
+            ->where('status', 'installed')
+            ->when($request->filled('application_id'), fn ($query) => $query->where('application_id', $request->integer('application_id')))
+            ->orderBy('id')
+            ->get();
+
+        try {
+            return response()->json(['statuses' => (object) $systemdService->getStatuses($server, $daemons)]);
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 500);
+        }
+    }
+
     public function status(Server $server, Daemon $daemon, SystemdService $systemdService): JsonResponse
     {
         if ($daemon->server_id !== $server->id) {

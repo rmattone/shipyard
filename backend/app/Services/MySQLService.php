@@ -119,7 +119,7 @@ class MySQLService implements DatabaseDriverInterface
         $result = $ssh->execute($command);
 
         if (! $result['success']) {
-            throw new RuntimeException('Failed to create user: '.$result['output']);
+            throw $this->userChangeFailed('create', $result);
         }
 
         return true;
@@ -137,7 +137,7 @@ class MySQLService implements DatabaseDriverInterface
         $result = $ssh->execute($command);
 
         if (! $result['success']) {
-            throw new RuntimeException('Failed to drop user: '.$result['output']);
+            throw $this->userChangeFailed('drop', $result);
         }
 
         return true;
@@ -248,6 +248,18 @@ class MySQLService implements DatabaseDriverInterface
                 'message' => $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * The code is the exit code of the client. It exits with 1 for a lost
+     * connection too (errors 2006 and 2013), when the server may have made the
+     * change, so those get -1: the result is unknown.
+     */
+    private function userChangeFailed(string $action, array $result): RuntimeException
+    {
+        $connectionLost = preg_match('/^ERROR (2006|2013)\b/m', $result['output']) === 1;
+
+        return new RuntimeException("Failed to {$action} user: {$result['output']}", $connectionLost ? -1 : $result['exit_code']);
     }
 
     protected function buildCommand(Database $database, string $sql): string

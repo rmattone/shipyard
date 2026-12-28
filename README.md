@@ -276,7 +276,7 @@ When upgrading an existing installation, apply the database migration and reload
 3. Add it to your Git provider (all use the same URL, `/api/webhook/{app-id}`):
    - **GitHub**: Settings → Webhooks → Add webhook. Set the secret to the webhook secret. Content type `application/json`.
    - **GitLab**: Settings → Webhooks → Add webhook. Put the webhook secret in the **Secret token** field.
-   - **Bitbucket**: Settings → Webhooks → Add webhook. Append the secret as a query string: `/api/webhook/{app-id}?token=YOUR_SECRET`.
+   - **Bitbucket**: Settings → Webhooks → Add webhook. Paste the secret in the **Secret** field, so it is only used to sign the request. If your Bitbucket version has no such field, append it as a query string instead: `/api/webhook/{app-id}?token=YOUR_SECRET`.
 4. Push to your repository. ShipYard deploys automatically when the pushed branch matches the application's branch.
 
 ### Managing Environment Variables
@@ -314,6 +314,7 @@ When upgrading an existing installation, apply the database migration and reload
 | `ADMIN_NAME` | Initial admin name |
 | `ADMIN_EMAIL` | Initial admin email |
 | `ADMIN_PASSWORD` | Initial admin password |
+| `GIT_INTERNAL_HOSTS` | Self-hosted Git servers on an internal network that ShipYard may connect to (comma separated host names or IP addresses, no ports) |
 
 **Note:** To use a custom domain, just point your domain's DNS A record to your server's IP address. ShipYard accepts any hostname automatically.
 
@@ -467,7 +468,7 @@ docker compose exec app php artisan queue:restart
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/auth/login` | POST | Login and get token |
+| `/api/auth/login` | POST | Login and get token. With the header `X-Requested-With: XMLHttpRequest`, the token is set as an HttpOnly cookie and is not in the response |
 | `/api/auth/logout` | POST | Logout and invalidate token |
 | `/api/auth/user` | GET | Get current user |
 
@@ -515,7 +516,7 @@ docker compose exec app php artisan queue:restart
 
 - **SSH Keys** - Encrypted at rest using Laravel's encryption
 - **Environment Variables** - Stored encrypted in the database
-- **API Authentication** - Token-based auth via Laravel Sanctum
+- **API Authentication** - Token-based auth via Laravel Sanctum. The web interface keeps its token in an HttpOnly cookie. If HTTPS ends at a proxy in front of ShipYard, set `SESSION_SECURE_COOKIE=true` in `backend/.env` so that the cookie is only sent over HTTPS
 - **Webhook Protection** - Secret token validation
 - **Database Isolation** - MySQL and Redis only accessible internally
 
