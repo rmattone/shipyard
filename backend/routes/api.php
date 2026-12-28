@@ -150,6 +150,7 @@ Route::middleware(['auth:sanctum', 'org.context', 'org.writes'])->group(function
     // Daemons (server-scoped systemd-managed processes)
     Route::get('/servers/{server}/daemons', [DaemonController::class, 'index']);
     Route::post('/servers/{server}/daemons', [DaemonController::class, 'store']);
+    Route::get('/servers/{server}/daemons/status', [DaemonController::class, 'statuses']); // before {daemon}
     Route::get('/servers/{server}/daemons/{daemon}', [DaemonController::class, 'show']);
     Route::get('/servers/{server}/daemons/{daemon}/status', [DaemonController::class, 'status']);
     Route::get('/servers/{server}/daemons/{daemon}/output', [DaemonController::class, 'output']);

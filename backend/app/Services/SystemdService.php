@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\Daemon;
+use App\Models\Server;
 use App\Services\Concerns\RunsRemoteScripts;
 use App\Support\RemoteSudo;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
@@ -26,6 +28,9 @@ class SystemdService
     private const DIRECTORY_PATTERN = '/^\/[A-Za-z0-9._\-\/]*$/';
 
     private const NO_ENTRIES_MARKER = '-- No entries --';
+
+    /** Daemons per command, to keep it far below the shell's length limit. */
+    private const STATUS_CHUNK = 50;
 
     public function __construct(
         protected SSHService $sshService,
@@ -130,7 +135,79 @@ class SystemdService
             throw new RuntimeException('Failed to read daemon status: '.$result['output']);
         }
 
-        $states = array_values(array_filter(array_map('trim', explode("\n", $result['output'])), fn ($l) => $l !== ''));
+        return $this->summarizeStates($daemon, explode("\n", $result['output']));
+    }
+
+    /**
+     * Live state of several daemons of one server, over one connection. A
+     * daemon the server gave no answer for is left out of the result.
+     *
+     * @param  Collection<int, Daemon>  $daemons
+     * @return array<int, array{state: string, instances: array<int, string>}> by daemon id
+     */
+    public function getStatuses(Server $server, Collection $daemons): array
+    {
+        if ($daemons->isEmpty()) {
+            return [];
+        }
+
+        $statuses = [];
+
+        try {
+            $this->sshService->connect($server);
+
+            foreach ($daemons->chunk(self::STATUS_CHUNK) as $chunk) {
+                // One section per daemon, so an unexpected line in one of
+                // them cannot shift the states of the others.
+                $command = $chunk->map(fn (Daemon $daemon) => "echo 'daemon:{$daemon->id}'; "
+                    .'systemctl is-active '.implode(' ', $daemon->instanceUnits()).' 2>&1 || true')->implode('; ');
+
+                $result = $this->sshService->execute($command, 30);
+
+                if (! $result['success']) {
+                    throw new RuntimeException('Failed to read daemon status: '.$result['output']);
+                }
+
+                $sections = $this->splitSections($result['output']);
+
+                foreach ($chunk as $daemon) {
+                    if (isset($sections[$daemon->id])) {
+                        $statuses[$daemon->id] = $this->summarizeStates($daemon, $sections[$daemon->id]);
+                    }
+                }
+            }
+        } finally {
+            $this->sshService->disconnect();
+        }
+
+        return $statuses;
+    }
+
+    /** @return array<int, array<int, string>> lines by daemon id */
+    private function splitSections(string $output): array
+    {
+        $sections = [];
+        $current = null;
+
+        foreach (explode("\n", $output) as $line) {
+            if (preg_match('/^daemon:(\d+)$/', trim($line), $matches)) {
+                $current = (int) $matches[1];
+                $sections[$current] = [];
+            } elseif ($current !== null) {
+                $sections[$current][] = $line;
+            }
+        }
+
+        return array_filter($sections);
+    }
+
+    /**
+     * @param  array<int, string>  $lines  one state per instance, in order
+     * @return array{state: string, instances: array<int, string>}
+     */
+    private function summarizeStates(Daemon $daemon, array $lines): array
+    {
+        $states = array_values(array_filter(array_map('trim', $lines), fn ($l) => $l !== ''));
 
         $instanceStates = [];
         foreach (range(1, max(1, $daemon->processes)) as $index => $instance) {
