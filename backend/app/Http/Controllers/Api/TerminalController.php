@@ -32,25 +32,13 @@ class TerminalController extends Controller
             ], 422);
         }
 
-        $this->terminalService->reapStale();
+        $session = $this->terminalService->reserve($request->user(), $server, $validated['cols'], $validated['rows']);
 
-        $live = TerminalSession::query()
-            ->whereIn('status', ['pending', 'active'])
-            ->count();
-
-        if ($live >= TerminalService::MAX_CONCURRENT) {
+        if ($session === null) {
             return response()->json([
                 'message' => 'Too many open terminal sessions. Close one and try again.',
             ], 429);
         }
-
-        $session = TerminalSession::create([
-            'user_id' => $request->user()->id,
-            'server_id' => $server->id,
-            'status' => 'pending',
-            'cols' => $validated['cols'],
-            'rows' => $validated['rows'],
-        ]);
 
         return response()->json(['id' => $session->id], 201);
     }

@@ -4,9 +4,12 @@ namespace App\Services;
 
 use App\Models\Server;
 use App\Models\TerminalSession;
+use App\Models\User;
 use App\Support\Ssh\HostKey;
 use App\Support\Ssh\InteractiveSSH2;
 use App\Support\Ssh\ServerHostKey;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use phpseclib3\Crypt\PublicKeyLoader;
 use RuntimeException;
 
@@ -74,6 +77,39 @@ class TerminalService
     public function inputKey(int $sessionId): string
     {
         return "terminal:{$sessionId}:input";
+    }
+
+    /**
+     * Take one of the MAX_CONCURRENT places, or return null when none is
+     * free. The cap is for the whole installation, so counting and creating
+     * happen under one global lock; otherwise two requests could both take
+     * the last place. A place is freed when the session ends or is reaped.
+     */
+    public function reserve(User $user, Server $server, int $cols, int $rows): ?TerminalSession
+    {
+        try {
+            return Cache::lock('terminal-sessions:reserve', 10)->block(5, function () use ($user, $server, $cols, $rows) {
+                $this->reapStale();
+
+                $live = TerminalSession::query()
+                    ->whereIn('status', ['pending', 'active'])
+                    ->count();
+
+                if ($live >= self::MAX_CONCURRENT) {
+                    return null;
+                }
+
+                return TerminalSession::create([
+                    'user_id' => $user->id,
+                    'server_id' => $server->id,
+                    'status' => 'pending',
+                    'cols' => $cols,
+                    'rows' => $rows,
+                ]);
+            });
+        } catch (LockTimeoutException) {
+            return null;
+        }
     }
 
     /**
