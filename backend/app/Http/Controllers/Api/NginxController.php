@@ -34,6 +34,26 @@ class NginxController extends Controller
     }
 
     /**
+     * Generate the configuration from the current settings and publish it.
+     * Repeats a publication that failed.
+     */
+    public function publish(Application $application): JsonResponse
+    {
+        try {
+            $this->nginxService->deploy($application);
+
+            return response()->json([
+                'message' => 'Nginx configuration published successfully',
+                'nginx_status' => $application->nginx_status,
+            ]);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
      * Update the nginx configuration for an application.
      */
     public function update(Request $request, Application $application): JsonResponse

@@ -256,7 +256,11 @@ class DomainController extends Controller
             return response()->json(['message' => 'Not found'], 404);
         }
 
-        $domain = $this->domainService->setPrimary($domain);
+        try {
+            $domain = $this->domainService->setPrimary($domain);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json($domain);
     }

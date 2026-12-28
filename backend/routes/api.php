@@ -279,6 +279,7 @@ Route::middleware(['auth:sanctum', 'org.context', 'org.writes'])->group(function
     // Nginx configuration
     Route::get('/applications/{application}/nginx', [NginxController::class, 'show']);
     Route::put('/applications/{application}/nginx', [NginxController::class, 'update']);
+    Route::post('/applications/{application}/nginx/publish', [NginxController::class, 'publish']);
 
     // Logs
     Route::get('/applications/{application}/logs', [LogController::class, 'index']);

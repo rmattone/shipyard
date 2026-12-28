@@ -109,6 +109,8 @@ export interface Application {
   post_deploy_commands: string[] | null
   ssl_enabled: boolean
   status: 'active' | 'deploying' | 'failed'
+  // 'failed': the server may still serve the previous Nginx config, or none
+  nginx_status?: 'published' | 'failed' | null
   webhook_url?: string
   webhook_secret?: string
   deployments_count?: number
@@ -1157,6 +1159,8 @@ export const nginxApi = {
     api.get<{ content: string }>('/applications/' + appId + '/nginx'),
   updateConfig: (appId: number, content: string) =>
     api.put<{ message: string }>('/applications/' + appId + '/nginx', { content }),
+  publish: (appId: number) =>
+    api.post<{ message: string; nginx_status: 'published' }>('/applications/' + appId + '/nginx/publish'),
 }
 
 // Log types
