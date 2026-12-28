@@ -42,6 +42,10 @@ class RollbackTargetSelectionTest extends TestCase
 
     private function makeRelease(Application $app, string $id, bool $active = false): Deployment
     {
+        // Real deployments never share a second; equal dates would hide a
+        // query that sorts by the wrong column.
+        $this->travel(1)->minutes();
+
         return Deployment::factory()->success()->create([
             'application_id' => $app->id,
             'release_id' => $id,
@@ -104,5 +108,38 @@ class RollbackTargetSelectionTest extends TestCase
 
         $rollbackRecord->refresh();
         $this->assertSame($r1->release_id, $rollbackRecord->release_id, 'A second rollback-to-previous must continue backwards to R1, not jump forward to R3.');
+    }
+
+    public function test_the_panel_keeps_going_back_and_stops_at_the_oldest_release(): void
+    {
+        $this->mockSsh();
+        $this->actingAs($this->createOrgUser());
+
+        $app = Application::factory()->create(['type' => 'static', 'deployment_strategy' => 'atomic']);
+        $r1 = $this->makeRelease($app, '20260715010000-aaa');
+        $r2 = $this->makeRelease($app, '20260715020000-bbb');
+        $this->makeRelease($app, '20260715030000-ccc', active: true);
+
+        foreach ([$r2, $r1] as $expected) {
+            $this->travel(1)->minutes();
+            $this->postJson("/api/applications/{$app->id}/rollback/previous")
+                ->assertOk()
+                ->assertJsonPath('target_release_id', $expected->release_id);
+            $this->assertSame($expected->release_path, $app->activeDeployment()->release_path);
+        }
+
+        $this->postJson("/api/applications/{$app->id}/rollback/previous")->assertUnprocessable();
+    }
+
+    public function test_after_a_new_deploy_previous_is_the_release_that_was_live_before_it(): void
+    {
+        $app = Application::factory()->create(['type' => 'static', 'deployment_strategy' => 'atomic']);
+        $r1 = $this->makeRelease($app, '20260715010000-aaa');
+        $this->makeRelease($app, '20260715020000-bbb');
+        // Rolled back to R1, then deployed R3
+        $this->makeRelease($app, $r1->release_id)->update(['type' => 'rollback']);
+        $r3 = $this->makeRelease($app, '20260715030000-ccc', active: true);
+
+        $this->assertSame($r1->release_path, $app->deploymentBefore($r3->release_path)->release_path);
     }
 }

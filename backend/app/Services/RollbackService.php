@@ -89,7 +89,7 @@ class RollbackService
         // two releases (after R5->R4, it would re-activate R5).
         $currentReleasePath = $this->resolveCurrentReleasePath($app) ?? $currentDeployment->release_path;
 
-        $targetDeployment = $this->findPreviousDeployment($app, $currentReleasePath);
+        $targetDeployment = $app->deploymentBefore($currentReleasePath);
 
         if (! $targetDeployment) {
             throw new RuntimeException('No previous deployment available for rollback.');
@@ -112,38 +112,6 @@ class RollbackService
         $this->sshService->disconnect();
 
         return $path;
-    }
-
-    /**
-     * Find the newest successful deployment whose release is older than the
-     * currently live release.
-     */
-    private function findPreviousDeployment(Application $app, ?string $currentReleasePath): ?Deployment
-    {
-        // The deployment that originally built the live release. Rollbacks
-        // reuse an existing release_path, so the earliest record for that
-        // path is the original deploy and marks the chronological cutoff.
-        $reference = $currentReleasePath
-            ? $app->deployments()
-                ->where('release_path', $currentReleasePath)
-                ->orderBy('id')
-                ->first()
-            : null;
-
-        $query = $app->deployments()
-            ->where('status', 'success')
-            ->whereNotNull('release_path')
-            ->orderByDesc('id');
-
-        if ($currentReleasePath) {
-            $query->where('release_path', '!=', $currentReleasePath);
-        }
-
-        if ($reference) {
-            $query->where('id', '<', $reference->id);
-        }
-
-        return $query->first();
     }
 
     /**
