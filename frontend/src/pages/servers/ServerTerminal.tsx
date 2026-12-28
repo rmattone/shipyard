@@ -20,6 +20,7 @@ const ENDED_REASONS: Record<string, string> = {
   max_duration: 'Closed after reaching the 2 hour session limit.',
   connection_error: 'The connection to the server was lost.',
   ssh_failed: 'Could not open an SSH session on this server.',
+  session_revoked: 'Closed because you were signed out.',
 }
 
 // The PTY lives inside the streaming request, so a dropped stream means a

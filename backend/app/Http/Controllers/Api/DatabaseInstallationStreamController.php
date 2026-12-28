@@ -40,7 +40,9 @@ class DatabaseInstallationStreamController extends Controller
 
         $installationId = $installation->id;
 
-        $response = new StreamedResponse(function () use ($installationId) {
+        $sessionIsValid = QueryTokenAuth::sessionCheck($request);
+
+        $response = new StreamedResponse(function () use ($installationId, $sessionIsValid) {
             // Set script execution time limit (10 minutes max)
             set_time_limit(600);
 
@@ -86,6 +88,11 @@ class DatabaseInstallationStreamController extends Controller
             $lastHeartbeat = time();
 
             while (true) {
+                if (! $sessionIsValid()) {
+                    $this->sendEvent('error', ['message' => 'Your session has ended.']);
+                    break;
+                }
+
                 if (time() - $startTime > $timeout) {
                     $this->sendEvent('timeout', ['message' => 'Connection timed out']);
                     break;

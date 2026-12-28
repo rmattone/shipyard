@@ -81,7 +81,9 @@ class TerminalStreamController extends Controller
 
         $sessionId = $terminalSession->id;
 
-        $response = new StreamedResponse(function () use ($sessionId) {
+        $sessionIsValid = QueryTokenAuth::sessionCheck($request);
+
+        $response = new StreamedResponse(function () use ($sessionId, $sessionIsValid) {
             // Drain output buffers so events reach the client immediately.
             // Stops at the first buffer that refuses to close (zlib
             // compression, the test harness) rather than spinning.
@@ -124,6 +126,10 @@ class TerminalStreamController extends Controller
 
             try {
                 while (true) {
+                    if (! $sessionIsValid()) {
+                        $reason = 'session_revoked';
+                        break;
+                    }
                     if (connection_aborted()) {
                         $reason = 'client_disconnected';
                         break;
