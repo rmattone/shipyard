@@ -84,7 +84,9 @@ class BackupRunStreamController extends Controller
 
         $runId = $backupRun->id;
 
-        $response = new StreamedResponse(function () use ($runId) {
+        $sessionIsValid = QueryTokenAuth::sessionCheck($request);
+
+        $response = new StreamedResponse(function () use ($runId, $sessionIsValid) {
             set_time_limit(self::TIMEOUT_SECONDS + 60);
 
             $run = BackupRun::withoutGlobalScopes()->find($runId);
@@ -134,6 +136,11 @@ class BackupRunStreamController extends Controller
             $lastHeartbeat = time();
 
             while (true) {
+                if (! $sessionIsValid()) {
+                    $this->sendEvent('stream_error', ['message' => 'Your session has ended.']);
+                    break;
+                }
+
                 if (time() - $startedAt > self::TIMEOUT_SECONDS) {
                     $this->sendEvent('timeout', ['message' => 'Connection timed out']);
                     break;
