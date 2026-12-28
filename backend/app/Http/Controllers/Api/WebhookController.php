@@ -16,6 +16,12 @@ class WebhookController extends Controller
         private WebhookHandlerFactory $handlerFactory
     ) {}
 
+    /** Also the answer for an application that does not exist (routes/api.php). */
+    public function refuse(): JsonResponse
+    {
+        return response()->json(['message' => 'Invalid webhook signature'], 401);
+    }
+
     public function handle(Request $request, Application $application): JsonResponse
     {
         // Pick the handler for this application's git provider (GitLab token,
@@ -23,7 +29,7 @@ class WebhookController extends Controller
         $handler = $this->handlerFactory->for($application);
 
         if (! $handler->validate($request, $application)) {
-            return response()->json(['message' => 'Invalid webhook signature'], 401);
+            return $this->refuse();
         }
 
         try {
