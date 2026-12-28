@@ -337,37 +337,39 @@ class ApplicationController extends Controller
             'commit_hash' => 'nullable|string|max:40',
         ]);
 
-        if ($application->hasDeploymentInProgress()) {
+        return $application->lockForDeployment(function () use ($request, $application) {
+            if ($application->hasDeploymentInProgress()) {
+                return response()->json([
+                    'message' => 'A deployment is already pending or running for this application.',
+                ], 409);
+            }
+
+            // For atomic deployments, generate release_id and release_path
+            $releaseId = null;
+            $releasePath = null;
+            if ($application->usesAtomicDeployments()) {
+                $releaseId = Deployment::generateReleaseId();
+                $releasePath = "{$application->getReleasesPath()}/{$releaseId}";
+            }
+
+            // Create deployment record immediately so we can return its ID
+            $deployment = Deployment::create([
+                'application_id' => $application->id,
+                'commit_hash' => $request->input('commit_hash'),
+                'commit_message' => $request->input('commit_message'),
+                'status' => 'pending',
+                'type' => 'deploy',
+                'release_id' => $releaseId,
+                'release_path' => $releasePath,
+            ]);
+
+            ProcessDeployment::dispatch($deployment)->afterCommit();
+
             return response()->json([
-                'message' => 'A deployment is already pending or running for this application.',
-            ], 409);
-        }
-
-        // For atomic deployments, generate release_id and release_path
-        $releaseId = null;
-        $releasePath = null;
-        if ($application->usesAtomicDeployments()) {
-            $releaseId = Deployment::generateReleaseId();
-            $releasePath = "{$application->getReleasesPath()}/{$releaseId}";
-        }
-
-        // Create deployment record immediately so we can return its ID
-        $deployment = Deployment::create([
-            'application_id' => $application->id,
-            'commit_hash' => $request->input('commit_hash'),
-            'commit_message' => $request->input('commit_message'),
-            'status' => 'pending',
-            'type' => 'deploy',
-            'release_id' => $releaseId,
-            'release_path' => $releasePath,
-        ]);
-
-        ProcessDeployment::dispatch($deployment);
-
-        return response()->json([
-            'message' => 'Deployment queued successfully',
-            'deployment_id' => $deployment->id,
-        ]);
+                'message' => 'Deployment queued successfully',
+                'deployment_id' => $deployment->id,
+            ]);
+        });
     }
 
     public function setupSsl(Request $request, Application $application): JsonResponse
