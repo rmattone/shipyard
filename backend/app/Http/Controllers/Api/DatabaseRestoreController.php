@@ -7,7 +7,9 @@ use App\Http\Controllers\Controller;
 use App\Jobs\ProcessDatabaseRestore;
 use App\Models\BackupRun;
 use App\Models\Database;
+use App\Models\Organization;
 use App\Models\Server;
+use App\Support\CurrentOrganization;
 use App\Support\DumpInspector;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +25,12 @@ class DatabaseRestoreController extends Controller
      * dangerous to race against a second restore of the same database.
      */
     private const ACTIVE_STATUSES = ['pending', 'running'];
+
+    private const SUMMARY_FIELDS = [
+        'id', 'backup_config_id', 'database_id', 'database_name', 'user_id', 'user',
+        'kind', 'trigger', 'source', 'status', 'failed_step', 'format',
+        'size_bytes', 'duration_seconds', 'started_at', 'finished_at', 'created_at', 'updated_at',
+    ];
 
     public function __construct(private DumpInspector $inspector) {}
 
@@ -170,12 +178,26 @@ class DatabaseRestoreController extends Controller
             ->limit(20)
             ->get();
 
-        return response()->json(['data' => $runs]);
+        return response()->json(['data' => $runs->each(fn (BackupRun $run) => $this->limitToRole($run))]);
     }
 
     public function show(BackupRun $backupRun): JsonResponse
     {
-        return response()->json(['data' => $backupRun->load('user:id,name')]);
+        return response()->json(['data' => $this->limitToRole($backupRun->load('user:id,name'))]);
+    }
+
+    /**
+     * The log and the server paths are for admins, exactly like the restore
+     * stream (BackupRunStreamController). Everyone else gets the summary. An
+     * allowlist, so a column added later stays hidden until listed here.
+     */
+    private function limitToRole(BackupRun $run): BackupRun
+    {
+        if (in_array(CurrentOrganization::role(), [Organization::ROLE_ADMIN, Organization::ROLE_OWNER], true)) {
+            return $run;
+        }
+
+        return $run->setVisible(self::SUMMARY_FIELDS);
     }
 
     /**
