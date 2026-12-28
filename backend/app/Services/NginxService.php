@@ -155,8 +155,11 @@ class NginxService
 
         $this->sshService->connect($server);
 
-        $this->sshService->execute(RemoteSudo::wrap($server, "rm -f {$enabledPath}"));
-        $this->sshService->execute(RemoteSudo::wrap($server, "rm -f {$configPath}"));
+        $removed = $this->sshService->execute(RemoteSudo::wrap($server, "rm -f {$enabledPath} {$configPath}"));
+        if (! $removed['success']) {
+            $this->sshService->disconnect();
+            throw new RuntimeException('The Nginx config could not be removed: '.trim($removed['output']));
+        }
 
         // Also remove files deployed under the old domain-based naming so a
         // deleted app cannot keep serving through an orphaned config.
