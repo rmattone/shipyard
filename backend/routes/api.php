@@ -38,18 +38,23 @@ use App\Http\Controllers\Api\TagController;
 use App\Http\Controllers\Api\TerminalController;
 use App\Http\Controllers\Api\TerminalStreamController;
 use App\Http\Controllers\Api\WebhookController;
+use App\Support\MissingStream;
 use Illuminate\Support\Facades\Route;
 
 // Public routes (login is strictly throttled per IP and per account on top of the api limiter)
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
 // Webhook route (validated by secret)
-Route::post('/webhook/{application}', [WebhookController::class, 'handle']);
+Route::post('/webhook/{application}', [WebhookController::class, 'handle'])
+    ->missing(fn () => app(WebhookController::class)->refuse());
 
 // SSE streaming routes (auth handled via a single-use query param ticket)
-Route::get('/deployments/{deployment}/stream', [DeploymentStreamController::class, 'stream']);
-Route::get('/database-installations/{installation}/stream', [DatabaseInstallationStreamController::class, 'stream']);
-Route::get('/terminal-sessions/{terminalSession}/stream', [TerminalStreamController::class, 'stream']);
+Route::get('/deployments/{deployment}/stream', [DeploymentStreamController::class, 'stream'])
+    ->missing(fn ($request) => MissingStream::refuse($request));
+Route::get('/database-installations/{installation}/stream', [DatabaseInstallationStreamController::class, 'stream'])
+    ->missing(fn ($request) => MissingStream::refuse($request));
+Route::get('/terminal-sessions/{terminalSession}/stream', [TerminalStreamController::class, 'stream'])
+    ->missing(fn ($request) => MissingStream::refuse($request));
 // ->missing() closes the existence oracle: without it, a nonexistent run
 // id 404s before the controller's own auth checks ever run, letting a
 // request with no credentials at all distinguish "id doesn't exist" (404)
