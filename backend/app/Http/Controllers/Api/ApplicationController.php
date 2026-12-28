@@ -110,7 +110,8 @@ class ApplicationController extends Controller
             try {
                 $this->nginxService->deploy($application);
             } catch (\Exception $e) {
-                // Log but don't fail - nginx config can be deployed later
+                // The application is registered either way; nginx_status
+                // tells the client that the site still has to be published.
                 report($e);
             }
         }
@@ -201,8 +202,9 @@ class ApplicationController extends Controller
                 // Redeploy (config files are named per app id); pass the old
                 // domain so a config deployed under the previous domain-based
                 // naming gets cleaned up.
-                $this->nginxService->deploy($application->fresh(['domains']), [$oldDomain]);
+                $this->nginxService->deploy($application->load('domains'), [$oldDomain]);
             } catch (\Exception $e) {
+                // Saved here, but not served yet: see nginx_status
                 report($e);
             }
         }

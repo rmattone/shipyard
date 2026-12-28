@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { StatusBadge, LoadingSpinner } from '@/components/custom'
+import { NginxPublishNotice } from '@/components/NginxPublishNotice'
 import {
   EllipsisHorizontalIcon,
   RocketLaunchIcon,
@@ -165,6 +166,10 @@ export default function AppOverview() {
 
   return (
     <div className="space-y-6">
+      {app.nginx_status === 'failed' && (
+        <NginxPublishNotice appId={app.id} onPublished={() => setApp({ ...app, nginx_status: 'published' })} />
+      )}
+
       {/* Header */}
       <div className="resource-header">
         <div className="flex items-center gap-4">

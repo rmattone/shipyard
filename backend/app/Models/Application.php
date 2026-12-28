@@ -14,6 +14,11 @@ class Application extends Model
 {
     use BelongsToOrganizationThroughParent, HasFactory;
 
+    /** Whether the server confirmed the last Nginx config sent to it. */
+    public const NGINX_PUBLISHED = 'published';
+
+    public const NGINX_FAILED = 'failed';
+
     protected static function organizationParentRelation(): string
     {
         return 'server';

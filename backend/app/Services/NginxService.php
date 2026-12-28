@@ -83,9 +83,20 @@ class NginxService
     private function uploadConfig(Server $server, string $content, string $destination): void
     {
         $temp = '/tmp/shipyard-nginx-'.Str::random(16);
-        $this->sshService->uploadContent($content, $temp);
-        $this->sshService->execute(RemoteSudo::wrap($server, "mv -f {$temp} {$destination}"));
-        $this->sshService->execute(RemoteSudo::wrap($server, "chmod 644 {$destination}"));
+
+        try {
+            if (! $this->sshService->uploadContent($content, $temp)) {
+                throw new RuntimeException('The Nginx config could not be uploaded to the server.');
+            }
+
+            // Readable before it takes the place of the current one
+            $this->mustRun($server, "chmod 644 {$temp}", 'The permissions of the Nginx config could not be set');
+            $this->mustRun($server, "mv -f {$temp} {$destination}", 'The Nginx config could not be moved into place');
+        } catch (RuntimeException $e) {
+            $this->sshService->execute("rm -f {$temp}");
+
+            throw $e;
+        }
     }
 
     /**
@@ -94,56 +105,23 @@ class NginxService
      */
     public function deploy(Application $app, array $extraLegacyNames = []): bool
     {
-        $this->ensureFpmPool($app);
+        // Pessimistic: a worker killed halfway must not leave "published"
+        $this->recordStatus($app, Application::NGINX_FAILED);
 
-        $config = $this->generateConfig($app);
-        $server = $app->server;
-        $configName = $this->configName($app);
-        $configPath = "/etc/nginx/sites-available/{$configName}";
-        $enabledPath = "/etc/nginx/sites-enabled/{$configName}";
+        $this->publish(
+            $app,
+            $this->generateConfig($app),
+            // Clean up files deployed under the old domain-based naming so
+            // they stop serving (stale server_name, stale cert paths). Only
+            // after a successful test, so a failed deploy leaves the
+            // previously serving files untouched, and before the reload so
+            // one reload covers both changes.
+            fn () => $this->removeLegacyConfigs($app->server, $this->legacyConfigNames($app, $extraLegacyNames)),
+        );
 
-        $this->sshService->connect($server);
+        $this->recordStatus($app, Application::NGINX_PUBLISHED);
 
-        // Snapshot the currently deployed config so a failed test can roll
-        // back. Leaving a broken config enabled would make every later
-        // nginx -t on this server fail and break nginx restarts for all sites.
-        $existing = $this->sshService->execute("cat {$configPath} 2>/dev/null");
-        $previousConfig = ($existing['success'] && ! empty($existing['output'])) ? $existing['output'] : null;
-
-        // Upload config
-        $this->uploadConfig($server, $config, $configPath);
-
-        // Create symlink
-        $this->sshService->execute(RemoteSudo::wrap($server, "ln -sf {$configPath} {$enabledPath}"));
-
-        // Test nginx config
-        $result = $this->sshService->execute(RemoteSudo::wrap($server, 'nginx -t 2>&1'));
-        if (! $result['success']) {
-            if ($previousConfig !== null) {
-                // Restore the previous (working) config
-                $this->uploadConfig($server, $previousConfig, $configPath);
-            } else {
-                // No previous config: remove the broken one entirely
-                $this->sshService->execute(RemoteSudo::wrap($server, "rm -f {$enabledPath} {$configPath}"));
-            }
-
-            $this->sshService->disconnect();
-            throw new RuntimeException("Nginx config test failed: {$result['output']}");
-        }
-
-        // The config test passed: clean up files deployed under the old
-        // domain-based naming so they stop serving (stale server_name,
-        // stale cert paths). Done before the reload so one reload covers
-        // both changes, and only after a successful test so a failed deploy
-        // leaves the previously serving files untouched.
-        $this->removeLegacyConfigs($server, $this->legacyConfigNames($app, $extraLegacyNames));
-
-        // Reload nginx
-        $result = $this->sshService->execute(RemoteSudo::wrap($server, 'systemctl reload nginx'));
-
-        $this->sshService->disconnect();
-
-        return $result['success'];
+        return true;
     }
 
     public function remove(Application $app): bool
@@ -204,46 +182,105 @@ class NginxService
      */
     public function updateConfigContent(Application $app, string $content): bool
     {
+        // A refused edit is reported to the person making it and leaves the
+        // status alone: publishing the generated config again, which is what
+        // a failed status asks for, would discard earlier manual changes.
+        $this->publish($app, $content);
+        $this->recordStatus($app, Application::NGINX_PUBLISHED);
+
+        return true;
+    }
+
+    /**
+     * Put a config in place and confirm every step. On failure the previous
+     * config is put back and an exception says what went wrong; publishing
+     * again is always safe.
+     *
+     * @param  (\Closure(): void)|null  $afterTest
+     */
+    private function publish(Application $app, string $config, ?\Closure $afterTest = null): void
+    {
         $this->ensureFpmPool($app);
 
+        try {
+            $this->sshService->connect($app->server);
+            $this->replaceConfig($app, $config, $afterTest);
+        } finally {
+            $this->sshService->disconnect();
+        }
+    }
+
+    private function replaceConfig(Application $app, string $config, ?\Closure $afterTest): void
+    {
         $server = $app->server;
         $configName = $this->configName($app);
         $configPath = "/etc/nginx/sites-available/{$configName}";
         $enabledPath = "/etc/nginx/sites-enabled/{$configName}";
 
-        $this->sshService->connect($server);
-
-        // Snapshot the currently deployed config so a failed test restores a
-        // known-working state (a freshly generated config is not guaranteed
-        // to be valid either)
+        // Snapshot the current config so a failure can put it back. Leaving a
+        // broken config enabled would make every later nginx -t on this
+        // server fail and break nginx restarts for all sites.
         $existing = $this->sshService->execute("cat {$configPath} 2>/dev/null");
+        if ($existing['exit_code'] < 0) {
+            throw new RuntimeException('The current Nginx config could not be read, so nothing was changed.');
+        }
         $previousConfig = ($existing['success'] && ! empty($existing['output'])) ? $existing['output'] : null;
 
-        // Upload the new config
-        $this->uploadConfig($server, $content, $configPath);
+        try {
+            $this->uploadConfig($server, $config, $configPath);
+            $this->mustRun($server, "ln -sf {$configPath} {$enabledPath}", 'The Nginx config could not be enabled');
+            $this->mustRun($server, 'nginx -t 2>&1', 'Nginx config test failed');
+        } catch (RuntimeException $e) {
+            $this->restoreConfig($server, $previousConfig, $configPath, $enabledPath, $e);
 
-        // Ensure symlink exists
-        $this->sshService->execute(RemoteSudo::wrap($server, "ln -sf {$configPath} {$enabledPath}"));
+            throw $e;
+        }
 
-        // Test nginx config
-        $result = $this->sshService->execute(RemoteSudo::wrap($server, 'nginx -t 2>&1'));
-        if (! $result['success']) {
+        if ($afterTest) {
+            $afterTest();
+        }
+
+        try {
+            $this->mustRun($server, 'systemctl reload nginx', 'Nginx could not be reloaded');
+        } catch (RuntimeException $e) {
+            // Nginx still serves what it had in memory. Keep the files equal
+            // to that; a first config passed the test and has nothing to go
+            // back to, so it stays for the next attempt.
+            if ($previousConfig !== null) {
+                $this->restoreConfig($server, $previousConfig, $configPath, $enabledPath, $e);
+            }
+
+            throw $e;
+        }
+    }
+
+    private function restoreConfig(Server $server, ?string $previousConfig, string $configPath, string $enabledPath, RuntimeException $cause): void
+    {
+        try {
             if ($previousConfig !== null) {
                 $this->uploadConfig($server, $previousConfig, $configPath);
             } else {
-                $this->sshService->execute(RemoteSudo::wrap($server, "rm -f {$enabledPath} {$configPath}"));
+                // No previous config: remove the broken one entirely
+                $this->mustRun($server, "rm -f {$enabledPath} {$configPath}", 'The new Nginx config could not be removed');
             }
-
-            $this->sshService->disconnect();
-            throw new RuntimeException("Nginx config test failed: {$result['output']}");
+        } catch (\Throwable $e) {
+            throw new RuntimeException("{$cause->getMessage()} The previous configuration could not be restored either: {$e->getMessage()}", 0, $cause);
         }
+    }
 
-        // Reload nginx
-        $result = $this->sshService->execute(RemoteSudo::wrap($server, 'systemctl reload nginx'));
+    private function mustRun(Server $server, string $command, string $failure): void
+    {
+        $result = $this->sshService->execute(RemoteSudo::wrap($server, $command));
 
-        $this->sshService->disconnect();
+        if (! $result['success']) {
+            throw new RuntimeException(rtrim("{$failure}: ".trim($result['output']), ': '));
+        }
+    }
 
-        return $result['success'];
+    /** Whether the served config matches the settings of the application. */
+    private function recordStatus(Application $app, string $status): void
+    {
+        $app->forceFill(['nginx_status' => $status])->saveQuietly();
     }
 
     /**
