@@ -7,14 +7,17 @@ use App\Models\Database;
 use App\Models\DatabaseUser;
 use App\Models\Server;
 use App\Services\DatabaseService;
+use App\Services\DatabaseUserService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use InvalidArgumentException;
 use RuntimeException;
 
 class DatabaseUserController extends Controller
 {
     public function __construct(
-        private DatabaseService $databaseService
+        private DatabaseService $databaseService,
+        private DatabaseUserService $databaseUserService
     ) {}
 
     /**
@@ -71,35 +74,17 @@ class DatabaseUserController extends Controller
         $defaultHost = $database->isMySQL() ? '%' : '*';
         $validated['host'] = $validated['host'] ?? $defaultHost;
 
-        // Check for duplicate
-        $exists = $database->users()
-            ->where('username', $validated['username'])
-            ->where('host', $validated['host'])
-            ->exists();
-
-        if ($exists) {
-            return response()->json([
-                'message' => 'A user with this username and host already exists.',
-            ], 422);
-        }
-
         try {
-            // Create user on remote server
-            $this->databaseService->createUser(
+            $user = $this->databaseUserService->create(
                 $database,
                 $validated['username'],
                 $validated['password'],
                 $validated['host']
             );
 
-            // Track user locally
-            $user = $database->users()->create([
-                'username' => $validated['username'],
-                'password' => $validated['password'],
-                'host' => $validated['host'],
-            ]);
-
             return response()->json($user, 201);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         } catch (RuntimeException $e) {
             return response()->json([
                 'message' => $e->getMessage(),
@@ -141,17 +126,11 @@ class DatabaseUserController extends Controller
         }
 
         try {
-            // Drop user from remote server
-            $this->databaseService->dropUser(
-                $database,
-                $user->username,
-                $user->host
-            );
-
-            // Remove local tracking
-            $user->delete();
+            $this->databaseUserService->delete($user);
 
             return response()->json(null, 204);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         } catch (RuntimeException $e) {
             return response()->json([
                 'message' => $e->getMessage(),
