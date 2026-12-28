@@ -156,6 +156,12 @@ export default function GitProviderDetail() {
   const hasSSHKey = provider.has_private_key
   const hasToken = provider.has_access_token
 
+  // The API drops credentials entered for another type or host.
+  const hostOrDefault = (type: string, host?: string | null) =>
+    (host || `${type}.${type === 'gitlab' || type === 'github' ? 'com' : 'org'}`).trim().toLowerCase()
+  const destinationChanged = formData.type !== provider.type
+    || hostOrDefault(formData.type, formData.host) !== hostOrDefault(provider.type, provider.host)
+
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
@@ -247,7 +253,7 @@ export default function GitProviderDetail() {
                     placeholder={hasToken ? 'Enter new token to replace' : 'Enter token to add'}
                   />
                   <p className="text-xs text-muted-foreground">
-                    Leave empty to keep current token
+                    {destinationChanged ? 'Type or host changed: enter the token or the SSH key again' : 'Leave empty to keep current token'}
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -263,7 +269,7 @@ export default function GitProviderDetail() {
                     className="font-mono text-sm"
                   />
                   <p className="text-xs text-muted-foreground">
-                    Leave empty to keep current key
+                    {destinationChanged ? 'Type or host changed: enter the token or the SSH key again' : 'Leave empty to keep current key'}
                   </p>
                 </div>
                 <SshHostKeyInput value={formData.ssh_host_key} onChange={ssh_host_key => setFormData({ ...formData, ssh_host_key })} />
