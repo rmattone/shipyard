@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\GitProvider;
+use App\Support\Git\GitHostPolicy;
+// Every provider request goes through the guarded client.
+use App\Support\Git\GitHttp as Http;
 use App\Support\Ssh\GitHostKey;
-use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 class GitProviderService
@@ -52,6 +54,7 @@ class GitProviderService
     {
         $host = $provider->getEffectiveHost();
         $knownHosts = GitHostKey::knownHosts($provider);
+        app(GitHostPolicy::class)->authorize($host);
         $privateKey = $provider->getNormalizedPrivateKey();
 
         // Validate key format
