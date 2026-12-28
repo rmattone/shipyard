@@ -276,7 +276,7 @@ When upgrading an existing installation, apply the database migration and reload
 3. Add it to your Git provider (all use the same URL, `/api/webhook/{app-id}`):
    - **GitHub**: Settings → Webhooks → Add webhook. Set the secret to the webhook secret. Content type `application/json`.
    - **GitLab**: Settings → Webhooks → Add webhook. Put the webhook secret in the **Secret token** field.
-   - **Bitbucket**: Settings → Webhooks → Add webhook. Append the secret as a query string: `/api/webhook/{app-id}?token=YOUR_SECRET`.
+   - **Bitbucket**: Settings → Webhooks → Add webhook. Paste the secret in the **Secret** field, so it is only used to sign the request. If your Bitbucket version has no such field, append it as a query string instead: `/api/webhook/{app-id}?token=YOUR_SECRET`.
 4. Push to your repository. ShipYard deploys automatically when the pushed branch matches the application's branch.
 
 ### Managing Environment Variables
