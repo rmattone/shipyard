@@ -468,7 +468,7 @@ docker compose exec app php artisan queue:restart
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/auth/login` | POST | Login and get token |
+| `/api/auth/login` | POST | Login and get token. With the header `X-Requested-With: XMLHttpRequest`, the token is set as an HttpOnly cookie and is not in the response |
 | `/api/auth/logout` | POST | Logout and invalidate token |
 | `/api/auth/user` | GET | Get current user |
 
@@ -516,7 +516,7 @@ docker compose exec app php artisan queue:restart
 
 - **SSH Keys** - Encrypted at rest using Laravel's encryption
 - **Environment Variables** - Stored encrypted in the database
-- **API Authentication** - Token-based auth via Laravel Sanctum
+- **API Authentication** - Token-based auth via Laravel Sanctum. The web interface keeps its token in an HttpOnly cookie. If HTTPS ends at a proxy in front of ShipYard, set `SESSION_SECURE_COOKIE=true` in `backend/.env` so that the cookie is only sent over HTTPS
 - **Webhook Protection** - Secret token validation
 - **Database Isolation** - MySQL and Redis only accessible internally
 
