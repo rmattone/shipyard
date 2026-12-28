@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class Application extends Model
@@ -371,6 +372,22 @@ SCRIPT;
     public function deployments(): HasMany
     {
         return $this->hasMany(Deployment::class)->orderByDesc('created_at');
+    }
+
+    /**
+     * Run the "is something in progress?" check and the creation of the
+     * deployment as one step. Every entry point (panel, webhook, rollback)
+     * goes through here, so a second request waits and then sees the first.
+     * Jobs must be dispatched with afterCommit(), or a worker could start
+     * before the record is visible.
+     */
+    public function lockForDeployment(\Closure $callback): mixed
+    {
+        return DB::transaction(function () use ($callback) {
+            static::whereKey($this->id)->lockForUpdate()->firstOrFail();
+
+            return $callback();
+        });
     }
 
     /**
