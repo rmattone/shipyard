@@ -743,6 +743,11 @@ export const daemonsApi = {
     api.post<{ message: string }>('/servers/' + serverId + '/daemons/' + daemonId + '/restart'),
   status: (serverId: number, daemonId: number) =>
     api.get<DaemonStatus>('/servers/' + serverId + '/daemons/' + daemonId + '/status'),
+  // Installed daemons by id; one the server gave no answer for is left out
+  statuses: (serverId: number, applicationId?: number) =>
+    api.get<{ statuses: Record<number, DaemonStatus> }>('/servers/' + serverId + '/daemons/status', {
+      params: applicationId ? { application_id: applicationId } : undefined,
+    }),
   output: (serverId: number, daemonId: number, lines?: number) =>
     api.get<{ output: string; exists: boolean }>(
       '/servers/' + serverId + '/daemons/' + daemonId + '/output',
