@@ -88,7 +88,28 @@ class GitProviderController extends Controller
             unset($validated['is_default']);
         }
 
-        $gitProvider->update($validated);
+        // Stored credentials belong to the destination they were entered for.
+        // When it changes, the ones that were not entered again are dropped, so
+        // no later connection can send them to the new host. The API never
+        // reveals them, and pointing the provider elsewhere must not either.
+        $destination = $gitProvider->credentialDestination();
+        $gitProvider->fill($validated);
+
+        if ($gitProvider->credentialDestination() !== $destination) {
+            if (! isset($validated['access_token']) && ! isset($validated['private_key'])) {
+                $message = 'Enter the access token or the private key again when changing the provider type or host.';
+
+                return response()->json([
+                    'message' => $message,
+                    'errors' => ['access_token' => [$message], 'private_key' => [$message]],
+                ], 422);
+            }
+
+            $gitProvider->access_token = $validated['access_token'] ?? null;
+            $gitProvider->private_key = $validated['private_key'] ?? null;
+        }
+
+        $gitProvider->save();
 
         return response()->json($gitProvider);
     }

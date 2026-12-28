@@ -86,6 +86,14 @@ class GitProvider extends Model
     }
 
     /**
+     * What the stored credentials are bound to: the provider type and host.
+     */
+    public function credentialDestination(): string
+    {
+        return $this->type.'|'.strtolower(trim($this->getEffectiveHost()));
+    }
+
+    /**
      * Get the API base URL for the provider
      */
     public function getApiBaseUrl(): string
