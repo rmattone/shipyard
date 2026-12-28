@@ -402,7 +402,7 @@ export interface DatabaseUser {
   username: string
   host: string
   privileges: Record<string, string[]> | null
-  status: 'active' | 'inactive'
+  status: 'active' | 'inactive' | 'creating' | 'removing'
   current_privileges?: { database: string; privileges: string[] }[]
   created_at: string
   updated_at: string

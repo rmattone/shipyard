@@ -230,6 +230,15 @@ export default function DatabaseDetail() {
     toast.success('Copied to clipboard')
   }
 
+  // After a failed change the record may be waiting for confirmation
+  const refreshUserRecords = async () => {
+    try {
+      setUsers((await databaseUsersApi.list(serverId, dbId)).data)
+    } catch {
+      // The error of the change itself was already shown
+    }
+  }
+
   const handleCreateUser = async () => {
     if (!userFormData.username || !userFormData.password) {
       toast.error('Username and password are required')
@@ -254,6 +263,7 @@ export default function DatabaseDetail() {
     } catch (error: unknown) {
       const err = error as { response?: { data?: { message?: string } } }
       toast.error(err.response?.data?.message || 'Failed to create user')
+      await refreshUserRecords()
     } finally {
       setCreatingUser(false)
     }
@@ -271,6 +281,7 @@ export default function DatabaseDetail() {
     } catch (error: unknown) {
       const err = error as { response?: { data?: { message?: string } } }
       toast.error(err.response?.data?.message || 'Failed to delete user')
+      await refreshUserRecords()
     } finally {
       setDeletingUser(false)
     }
@@ -480,6 +491,13 @@ export default function DatabaseDetail() {
                         </div>
                         <div>
                           <p className="font-medium">{user.username}@{user.host}</p>
+                          {(user.status === 'creating' || user.status === 'removing') && (
+                            <p className="text-sm text-muted-foreground">
+                              {user.status === 'creating'
+                                ? 'Creation not confirmed. Create it again with the same password to finish, or delete it.'
+                                : 'Removal not confirmed. Delete it again to finish.'}
+                            </p>
+                          )}
                           {user.privileges && Object.keys(user.privileges).length > 0 && (
                             <div className="flex gap-1 mt-1 flex-wrap">
                               {Object.entries(user.privileges).map(([db, privs]) => (

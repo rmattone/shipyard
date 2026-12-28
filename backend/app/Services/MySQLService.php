@@ -119,7 +119,7 @@ class MySQLService implements DatabaseDriverInterface
         $result = $ssh->execute($command);
 
         if (! $result['success']) {
-            throw new RuntimeException('Failed to create user: '.$result['output']);
+            throw new RuntimeException('Failed to create user: '.$result['output'], $result['exit_code']);
         }
 
         return true;
@@ -137,7 +137,7 @@ class MySQLService implements DatabaseDriverInterface
         $result = $ssh->execute($command);
 
         if (! $result['success']) {
-            throw new RuntimeException('Failed to drop user: '.$result['output']);
+            throw new RuntimeException('Failed to drop user: '.$result['output'], $result['exit_code']);
         }
 
         return true;
