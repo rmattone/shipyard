@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\GitProviderException;
 use App\Models\GitProvider;
 use App\Support\Ssh\GitHostKey;
 use Illuminate\Support\Facades\Http;
@@ -123,7 +124,7 @@ class GitProviderService
                 ];
             }
 
-            throw new RuntimeException('SSH connection failed: '.$outputStr);
+            throw GitProviderException::sshFailed($provider, $returnCode, $outputStr);
         } finally {
             // Clean up temp key file
             @unlink($keyFile);
@@ -404,9 +405,7 @@ BASH;
         ])->get("{$provider->getApiBaseUrl()}/user");
 
         if (! $response->successful()) {
-            throw new RuntimeException(
-                'GitLab API error: '.($response->json('message') ?? $response->body())
-            );
+            throw GitProviderException::fromResponse($provider, $response);
         }
 
         $user = $response->json();
@@ -428,9 +427,7 @@ BASH;
         ])->get("{$provider->getApiBaseUrl()}/user");
 
         if (! $response->successful()) {
-            throw new RuntimeException(
-                'GitHub API error: '.($response->json('message') ?? $response->body())
-            );
+            throw GitProviderException::fromResponse($provider, $response);
         }
 
         $user = $response->json();
@@ -452,8 +449,7 @@ BASH;
         )->get("{$provider->getApiBaseUrl()}/user");
 
         if (! $response->successful()) {
-            $error = $response->json('error.message') ?? $response->body();
-            throw new RuntimeException("Bitbucket API error: {$error}");
+            throw GitProviderException::fromResponse($provider, $response);
         }
 
         $user = $response->json();
@@ -502,7 +498,7 @@ BASH;
         ])->get("{$provider->getApiBaseUrl()}/projects", $query);
 
         if (! $response->successful()) {
-            throw new RuntimeException('GitLab API error: '.($response->json('message') ?? $response->body()));
+            throw GitProviderException::fromResponse($provider, $response);
         }
 
         $projects = $response->json();
@@ -542,7 +538,7 @@ BASH;
             ]);
 
             if (! $response->successful()) {
-                throw new RuntimeException('GitHub API error: '.($response->json('message') ?? $response->body()));
+                throw GitProviderException::fromResponse($provider, $response);
             }
 
             $data = $response->json();
@@ -562,7 +558,7 @@ BASH;
             ]);
 
             if (! $response->successful()) {
-                throw new RuntimeException('GitHub API error: '.($response->json('message') ?? $response->body()));
+                throw GitProviderException::fromResponse($provider, $response);
             }
 
             $repos = $response->json();
@@ -607,8 +603,7 @@ BASH;
         )->get("{$provider->getApiBaseUrl()}/repositories", $query);
 
         if (! $response->successful()) {
-            $error = $response->json('error.message') ?? $response->body();
-            throw new RuntimeException("Bitbucket API error: {$error}");
+            throw GitProviderException::fromResponse($provider, $response);
         }
 
         $data = $response->json();
@@ -673,7 +668,7 @@ BASH;
         ]);
 
         if (! $response->successful()) {
-            throw new RuntimeException('GitLab API error: '.($response->json('message') ?? $response->body()));
+            throw GitProviderException::fromResponse($provider, $response);
         }
 
         $branches = $response->json();
@@ -697,7 +692,7 @@ BASH;
         ]);
 
         if (! $response->successful()) {
-            throw new RuntimeException('GitHub API error: '.($response->json('message') ?? $response->body()));
+            throw GitProviderException::fromResponse($provider, $response);
         }
 
         $branches = $response->json();
@@ -729,8 +724,7 @@ BASH;
         ]);
 
         if (! $response->successful()) {
-            $error = $response->json('error.message') ?? $response->body();
-            throw new RuntimeException("Bitbucket API error: {$error}");
+            throw GitProviderException::fromResponse($provider, $response);
         }
 
         $data = $response->json();

@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\GitProviderException;
 use App\Http\Controllers\Controller;
 use App\Models\GitProvider;
 use App\Rules\SshHostKey;
 use App\Services\GitProviderService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use RuntimeException;
 
 class GitProviderController extends Controller
 {
@@ -115,7 +118,7 @@ class GitProviderController extends Controller
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
+                'message' => $this->failureMessage($e, $gitProvider),
             ], 422);
         }
     }
@@ -132,7 +135,7 @@ class GitProviderController extends Controller
             return response()->json($result);
         } catch (\Exception $e) {
             return response()->json([
-                'error' => $e->getMessage(),
+                'error' => $this->failureMessage($e, $gitProvider),
             ], 422);
         }
     }
@@ -149,8 +152,28 @@ class GitProviderController extends Controller
             return response()->json($result);
         } catch (\Exception $e) {
             return response()->json([
-                'error' => $e->getMessage(),
+                'error' => $this->failureMessage($e, $gitProvider),
             ], 422);
         }
+    }
+
+    /**
+     * Only messages written by ShipYard reach the client. Those of the HTTP
+     * client, for example, contain the address that was contacted.
+     */
+    private function failureMessage(\Exception $e, GitProvider $gitProvider): string
+    {
+        if ($e instanceof ConnectionException) {
+            return GitProviderException::unreachable($gitProvider)->getMessage();
+        }
+
+        // Exactly RuntimeException: its subclasses come from libraries
+        if ($e instanceof GitProviderException || $e::class === RuntimeException::class) {
+            return $e->getMessage();
+        }
+
+        report($e);
+
+        return 'The request to the Git provider failed. Try again, and check the ShipYard log if it continues.';
     }
 }
