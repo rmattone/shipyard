@@ -68,10 +68,6 @@ export default function Login() {
               Sign in
             </Button>
           </form>
-
-          <p className="mt-6 text-center text-sm text-muted-foreground">
-            Default: admin@example.com / password
-          </p>
         </CardContent>
       </Card>
     </div>
