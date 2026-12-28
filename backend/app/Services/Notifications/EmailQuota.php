@@ -8,8 +8,11 @@ use Illuminate\Support\Facades\RateLimiter;
 /**
  * Sending budget for email channels, reserved before the provider is called.
  * Every email costs the owner of the API key and lands in somebody's inbox, so
- * the limits are shared by all users and channels of an organization, and by
- * all channels that write to the same address.
+ * the limits are shared by all users and channels of an organization.
+ *
+ * Only the interval between tests is shared between organizations. A budget for
+ * deployment emails must never be: anyone can create an organization, and could
+ * use it up to silence the alerts another one sends to the same address.
  */
 final class EmailQuota
 {
@@ -17,11 +20,11 @@ final class EmailQuota
 
     public const PER_ORGANIZATION = 100; // per hour
 
-    public const PER_RECIPIENT = 30; // per hour
+    public const PER_RECIPIENT = 30; // per hour, for each organization
 
     public const TESTS_PER_ORGANIZATION = 10; // per hour
 
-    public const TEST_INTERVAL = 60; // seconds between tests to one address
+    public const TEST_INTERVAL = 60; // seconds between tests to one address, from any organization
 
     /**
      * @throws NotificationQuotaException
@@ -29,17 +32,17 @@ final class EmailQuota
     public function reserve(NotificationChannel $channel, bool $isTest): void
     {
         $organization = "email-quota:org:{$channel->organization_id}";
-        $recipient = 'email-quota:to:'.hash('sha256', $this->mailbox($channel->config['to_email']));
+        $mailbox = hash('sha256', $this->mailbox($channel->config['to_email']));
 
         $limits = [
-            [$recipient, self::PER_RECIPIENT, self::HOUR],
+            ["{$organization}:to:{$mailbox}", self::PER_RECIPIENT, self::HOUR],
             [$organization, self::PER_ORGANIZATION, self::HOUR],
         ];
 
         if ($isTest) {
             array_unshift(
                 $limits,
-                ["{$recipient}:test", 1, self::TEST_INTERVAL],
+                ["email-quota:test-to:{$mailbox}", 1, self::TEST_INTERVAL],
                 ["{$organization}:test", self::TESTS_PER_ORGANIZATION, self::HOUR],
             );
         }

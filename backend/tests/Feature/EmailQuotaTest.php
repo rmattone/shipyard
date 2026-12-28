@@ -99,21 +99,39 @@ class EmailQuotaTest extends TestCase
         }
     }
 
-    public function test_deployment_emails_share_the_recipient_budget_even_across_organizations(): void
+    public function test_deployment_emails_to_one_address_share_a_budget_across_channels(): void
     {
         $this->channel('dev@example.com');
         $this->channel('dev@example.com');
         $this->finishDeployments(EmailQuota::PER_RECIPIENT);
         Http::assertSentCount(EmailQuota::PER_RECIPIENT);
 
-        $this->createOrgUser();
-        $this->channel('dev@example.com');
+        $this->travel(3601)->seconds();
+        $this->finishDeployments(1);
+        Http::assertSentCount(EmailQuota::PER_RECIPIENT + 2);
+    }
+
+    public function test_an_organization_cannot_silence_the_alerts_of_another(): void
+    {
+        foreach (range(1, EmailQuota::PER_RECIPIENT) as $ignored) {
+            $this->channel('dev@example.com');
+        }
         $this->finishDeployments(1);
         Http::assertSentCount(EmailQuota::PER_RECIPIENT);
 
-        $this->travel(3601)->seconds();
+        $this->createOrgUser();
+        $this->channel('dev@example.com');
         $this->finishDeployments(1);
         Http::assertSentCount(EmailQuota::PER_RECIPIENT + 1);
+    }
+
+    public function test_the_interval_between_tests_is_shared_by_organizations(): void
+    {
+        $this->sendTest($this->channel('dev@example.com'))->assertOk();
+
+        $other = $this->createOrgUser();
+        $this->sendTest($this->channel('dev@example.com'), $other)->assertStatus(429);
+        Http::assertSentCount(1);
     }
 
     public function test_the_organization_budget_covers_all_recipients(): void
