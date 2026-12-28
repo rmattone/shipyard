@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\OrganizationScope;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -46,6 +47,27 @@ class TerminalSession extends Model
     public function server(): BelongsTo
     {
         return $this->belongsTo(Server::class);
+    }
+
+    /**
+     * Whether the holder may still operate this terminal: admin or owner in
+     * the organization that owns the server, read fresh on every call. The
+     * organization scope is lifted because the holder may be working in
+     * another organization while the terminal is open. A trashed server
+     * resolves null and counts as no access.
+     */
+    public function holderHasAccess(): bool
+    {
+        $organizationId = $this->server()
+            ->withoutGlobalScope(OrganizationScope::class)
+            ->first()
+            ?->organization_id;
+
+        return $organizationId !== null && in_array(
+            $this->user()->first()?->roleIn($organizationId),
+            [Organization::ROLE_ADMIN, Organization::ROLE_OWNER],
+            true,
+        );
     }
 
     public function markEnded(string $reason): void

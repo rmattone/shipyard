@@ -120,6 +120,7 @@ class TerminalStreamController extends Controller
             $lastActivity = time();
             $lastPing = time();
             $lastTouch = time();
+            $lastAccessCheck = time();
             $reason = 'connection_error';
 
             try {
@@ -135,6 +136,16 @@ class TerminalStreamController extends Controller
                     if (time() - $lastActivity > TerminalService::IDLE_TIMEOUT) {
                         $reason = 'idle_timeout';
                         break;
+                    }
+
+                    // The gate above only ran once; end the shell as soon as
+                    // the holder loses the role in the server's organization.
+                    if (time() - $lastAccessCheck >= TerminalService::ACCESS_CHECK_INTERVAL) {
+                        if (! $session->holderHasAccess()) {
+                            $reason = 'access_revoked';
+                            break;
+                        }
+                        $lastAccessCheck = time();
                     }
 
                     // Drain queued input (FIFO: LPUSH producer, RPOP here).
