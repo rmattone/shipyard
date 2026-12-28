@@ -4,7 +4,7 @@ import { Tag, TagColor } from "@/services/api"
 import { X } from "lucide-react"
 
 interface TagBadgeProps {
-  tag: Tag
+  tag: Pick<Tag, 'name' | 'color'> & Partial<Tag>
   onClick?: () => void
   onRemove?: () => void
   selected?: boolean

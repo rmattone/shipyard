@@ -6,6 +6,9 @@ server {
     listen 80;
     server_name _;
 
+    # A link opened over plain HTTP is logged here before the redirect.
+    include /etc/nginx/snippets/shipyard-access-log*.conf;
+
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
     }

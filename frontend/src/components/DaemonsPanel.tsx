@@ -115,19 +115,16 @@ export function DaemonsPanel({ serverId, serverName, serverPhpVersion, serverDep
     const installed = list.filter(d => d.status === 'installed')
     // Errors degrade to a muted "unknown" badge, never a toast: an
     // unreachable server must not spam the page.
-    const results = await Promise.all(
-      installed.map(d =>
-        daemonsApi.status(serverId, d.id)
-          .then(r => [d.id, r.data] as const)
-          .catch(() => [d.id, 'unknown'] as const)
-      )
-    )
+    if (installed.length === 0) return
+    const statuses = await daemonsApi.statuses(serverId, application?.id)
+      .then(r => r.data.statuses)
+      .catch((): Record<number, DaemonStatus> => ({}))
     setRuntime(prev => {
       const next = { ...prev }
-      for (const [id, state] of results) next[id] = state
+      for (const { id } of installed) next[id] = statuses[id] ?? 'unknown'
       return next
     })
-  }, [serverId])
+  }, [serverId, application?.id])
 
   useEffect(() => {
     refreshDaemons()

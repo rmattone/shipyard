@@ -42,7 +42,9 @@ class DeploymentStreamController extends Controller
 
         $deploymentId = $deployment->id;
 
-        $response = new StreamedResponse(function () use ($deploymentId) {
+        $sessionIsValid = QueryTokenAuth::sessionCheck($request);
+
+        $response = new StreamedResponse(function () use ($deploymentId, $sessionIsValid) {
             // Set script execution time limit (10 minutes max)
             set_time_limit(600);
 
@@ -90,6 +92,11 @@ class DeploymentStreamController extends Controller
             $lastHeartbeat = time();
 
             while (true) {
+                if (! $sessionIsValid()) {
+                    $this->sendEvent('error', ['message' => 'Your session has ended.']);
+                    break;
+                }
+
                 // Check for timeout
                 if (time() - $startTime > $timeout) {
                     $this->sendEvent('timeout', ['message' => 'Connection timed out']);

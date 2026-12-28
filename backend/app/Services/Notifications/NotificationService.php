@@ -6,11 +6,19 @@ use App\Models\NotificationChannel;
 
 class NotificationService
 {
+    public function __construct(
+        private EmailQuota $emailQuota
+    ) {}
+
     /**
      * @throws NotificationSendException
      */
-    public function send(NotificationChannel $channel, DeploymentNotificationPayload $payload): void
+    public function send(NotificationChannel $channel, DeploymentNotificationPayload $payload, bool $isTest = false): void
     {
+        if ($channel->type === NotificationChannel::TYPE_EMAIL) {
+            $this->emailQuota->reserve($channel, $isTest);
+        }
+
         $this->driverFor($channel)->send($channel, $payload);
     }
 
@@ -19,7 +27,7 @@ class NotificationService
      */
     public function sendTest(NotificationChannel $channel): void
     {
-        $this->send($channel, DeploymentNotificationPayload::test());
+        $this->send($channel, DeploymentNotificationPayload::test(), isTest: true);
     }
 
     private function driverFor(NotificationChannel $channel): NotificationDriverInterface

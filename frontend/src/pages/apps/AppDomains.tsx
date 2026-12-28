@@ -240,6 +240,15 @@ export default function AppDomains() {
     }
   }
 
+  // Publishing can fail after the change was saved, so show what was saved
+  const refreshDomains = async () => {
+    try {
+      setDomains((await domainsApi.list(parseInt(id!))).data)
+    } catch {
+      // The error of the change itself was already shown
+    }
+  }
+
   const handleDeleteDomain = async (domain: Domain) => {
     if (!confirm(`Are you sure you want to remove ${domain.domain}?`)) return
 
@@ -250,6 +259,7 @@ export default function AppDomains() {
     } catch (error: unknown) {
       const axiosError = error as { response?: { data?: { message?: string } } }
       toast.error(axiosError.response?.data?.message || 'Failed to remove domain')
+      await refreshDomains()
     }
   }
 
@@ -263,6 +273,7 @@ export default function AppDomains() {
     } catch (error: unknown) {
       const axiosError = error as { response?: { data?: { message?: string } } }
       toast.error(axiosError.response?.data?.message || 'Failed to set primary domain')
+      await refreshDomains()
     }
   }
 

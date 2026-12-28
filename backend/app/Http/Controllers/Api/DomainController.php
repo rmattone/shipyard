@@ -7,6 +7,7 @@ use App\Jobs\ProvisionDomainSsl;
 use App\Models\Application;
 use App\Models\DnsProvider;
 use App\Models\Domain;
+use App\Rules\DomainName;
 use App\Services\CertbotService;
 use App\Services\Dns\DnsRecordConflict;
 use App\Services\DomainDnsService;
@@ -56,7 +57,7 @@ class DomainController extends Controller
         $domain = strtolower(trim($validated['domain']));
 
         // Validate domain format
-        if (! preg_match('/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/', $domain)) {
+        if (! DomainName::isValid($domain)) {
             return response()->json([
                 'message' => 'The domain format is invalid.',
                 'errors' => ['domain' => ['Please enter a valid domain (e.g., example.com or sub.example.com)']],
@@ -255,7 +256,11 @@ class DomainController extends Controller
             return response()->json(['message' => 'Not found'], 404);
         }
 
-        $domain = $this->domainService->setPrimary($domain);
+        try {
+            $domain = $this->domainService->setPrimary($domain);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json($domain);
     }

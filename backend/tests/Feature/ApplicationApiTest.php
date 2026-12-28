@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Application;
 use App\Models\Server;
 use App\Models\User;
+use App\Services\NginxService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -19,6 +20,11 @@ class ApplicationApiTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Factory servers have random addresses: never connect to them.
+        $this->mock(NginxService::class, function ($mock) {
+            $mock->shouldReceive('deploy', 'remove')->andReturnTrue();
+        });
+
         $this->user = $this->createOrgUser();
         $this->server = Server::factory()->create();
     }

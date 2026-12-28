@@ -5,15 +5,14 @@ const api = axios.create({
   headers: {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
+    // Asks for the session as an HttpOnly cookie, and proves to the backend
+    // that a request using that cookie was made by this page.
+    'X-Requested-With': 'XMLHttpRequest',
   },
   withCredentials: true,
 })
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token')
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
-  }
   // Get XSRF token from cookie
   const xsrfToken = document.cookie
     .split('; ')
@@ -39,7 +38,7 @@ export const getErrorMessage = (error: unknown, fallback: string): string => {
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    // 419: the session behind the XSRF cookie expired while the bearer token
+    // 419: the session behind the XSRF cookie expired while the session token
     // stayed valid (tokens outlive sessions). Refresh the cookie and retry
     // the request once; the request interceptor picks up the new token.
     const config = error.config as (typeof error.config & { _csrfRetried?: boolean }) | undefined
@@ -60,7 +59,6 @@ api.interceptors.response.use(
       const isOnInvitePage = window.location.pathname.includes('/invitations/accept')
 
       if (!isLoginRequest) {
-        localStorage.removeItem('token')
         localStorage.removeItem('user')
       }
       if (!isLoginRequest && !isOnLoginPage && !isOnInvitePage) {
@@ -109,6 +107,8 @@ export interface Application {
   post_deploy_commands: string[] | null
   ssl_enabled: boolean
   status: 'active' | 'deploying' | 'failed'
+  // 'failed': the server may still serve the previous Nginx config, or none
+  nginx_status?: 'published' | 'failed' | null
   webhook_url?: string
   webhook_secret?: string
   deployments_count?: number
@@ -117,6 +117,25 @@ export interface Application {
   domains?: Domain[]
   tags?: Tag[]
   created_at: string
+}
+
+// What a server page lists about each application; no logs or history
+export interface ApplicationSummary
+  extends Pick<Application, 'id' | 'server_id' | 'name' | 'type' | 'domain' | 'repository_url' | 'branch' | 'status'> {
+  tags: Pick<Tag, 'id' | 'name' | 'color'>[]
+  last_deployment: Pick<Deployment, 'id' | 'status' | 'created_at'> | null
+}
+
+export interface ServerApplicationsPage {
+  data: ApplicationSummary[]
+  current_page: number
+  last_page: number
+  // Applications that match the tag filter, on all pages
+  total: number
+  active: number
+  failed: number
+  // Applications on the server, ignoring the filter
+  server_total: number
 }
 
 export interface ScheduledTask {
@@ -402,7 +421,7 @@ export interface DatabaseUser {
   username: string
   host: string
   privileges: Record<string, string[]> | null
-  status: 'active' | 'inactive'
+  status: 'active' | 'inactive' | 'creating' | 'removing'
   current_privileges?: { database: string; privileges: string[] }[]
   created_at: string
   updated_at: string
@@ -542,9 +561,18 @@ export interface RepositoriesResponse {
 
 // Auth
 export const authApi = {
+  // Versions before the session cookie kept the token where any script on the
+  // page could read it. Invalidate such a token instead of just forgetting it.
+  revokeStoredToken: async () => {
+    const token = localStorage.getItem('token')
+    if (!token) return
+    localStorage.removeItem('token')
+    await getCsrfCookie()
+    await api.post('/auth/logout', null, { headers: { Authorization: `Bearer ${token}` } })
+  },
   login: async (email: string, password: string) => {
     await getCsrfCookie()
-    return api.post<{ user: User; token: string }>('/auth/login', { email, password })
+    return api.post<{ user: User }>('/auth/login', { email, password })
   },
   logout: () => api.post('/auth/logout'),
   getUser: () => api.get<User>('/auth/user'),
@@ -584,7 +612,7 @@ export const invitationsApi = {
     ),
   accept: async (token: string, data?: { name: string; password: string; password_confirmation: string }) => {
     await getCsrfCookie()
-    return api.post<{ user?: User; token?: string; organization: { id: number; name: string }; message?: string }>(
+    return api.post<{ user?: User; organization: { id: number; name: string }; message?: string }>(
       `/invitations/${token}/accept`,
       data ?? {}
     )
@@ -743,6 +771,11 @@ export const daemonsApi = {
     api.post<{ message: string }>('/servers/' + serverId + '/daemons/' + daemonId + '/restart'),
   status: (serverId: number, daemonId: number) =>
     api.get<DaemonStatus>('/servers/' + serverId + '/daemons/' + daemonId + '/status'),
+  // Installed daemons by id; one the server gave no answer for is left out
+  statuses: (serverId: number, applicationId?: number) =>
+    api.get<{ statuses: Record<number, DaemonStatus> }>('/servers/' + serverId + '/daemons/status', {
+      params: applicationId ? { application_id: applicationId } : undefined,
+    }),
   output: (serverId: number, daemonId: number, lines?: number) =>
     api.get<{ output: string; exists: boolean }>(
       '/servers/' + serverId + '/daemons/' + daemonId + '/output',
@@ -1008,6 +1041,10 @@ export const gitProvidersApi = {
 // Applications
 export const applicationsApi = {
   list: () => api.get<Application[]>('/applications'),
+  listForServer: (serverId: number, options: { page?: number; tagIds?: number[] } = {}) =>
+    api.get<ServerApplicationsPage>('/servers/' + serverId + '/applications', {
+      params: { page: options.page ?? 1, tags: options.tagIds },
+    }),
   importFromServer: (serverId: number) =>
     api.post<{
       imported: Application[]
@@ -1022,8 +1059,10 @@ export const applicationsApi = {
     ),
   update: (id: number, data: Partial<Application>) =>
     api.put<Application>('/applications/' + id, data),
-  delete: (id: number, options?: { deleteFiles?: boolean }) =>
-    api.delete('/applications/' + id, { params: { delete_files: options?.deleteFiles ? 1 : 0 } }),
+  delete: (id: number, options?: { deleteFiles?: boolean; force?: boolean }) =>
+    api.delete('/applications/' + id, {
+      params: { delete_files: options?.deleteFiles ? 1 : 0, force: options?.force ? 1 : 0 },
+    }),
   deploy: (id: number, commitHash?: string) =>
     api.post<{ message: string; deployment_id: number }>('/applications/' + id + '/deploy', { commit_hash: commitHash }),
   setupSsl: (id: number, email: string) =>
@@ -1134,6 +1173,8 @@ export const nginxApi = {
     api.get<{ content: string }>('/applications/' + appId + '/nginx'),
   updateConfig: (appId: number, content: string) =>
     api.put<{ message: string }>('/applications/' + appId + '/nginx', { content }),
+  publish: (appId: number) =>
+    api.post<{ message: string; nginx_status: 'published' }>('/applications/' + appId + '/nginx/publish'),
 }
 
 // Log types

@@ -32,25 +32,13 @@ class TerminalController extends Controller
             ], 422);
         }
 
-        $this->terminalService->reapStale();
+        $session = $this->terminalService->reserve($request->user(), $server, $validated['cols'], $validated['rows']);
 
-        $live = TerminalSession::query()
-            ->whereIn('status', ['pending', 'active'])
-            ->count();
-
-        if ($live >= TerminalService::MAX_CONCURRENT) {
+        if ($session === null) {
             return response()->json([
                 'message' => 'Too many open terminal sessions. Close one and try again.',
             ], 429);
         }
-
-        $session = TerminalSession::create([
-            'user_id' => $request->user()->id,
-            'server_id' => $server->id,
-            'status' => 'pending',
-            'cols' => $validated['cols'],
-            'rows' => $validated['rows'],
-        ]);
 
         return response()->json(['id' => $session->id], 201);
     }
@@ -108,14 +96,14 @@ class TerminalController extends Controller
     }
 
     /**
-     * Ownership and liveness checks shared by input and resize. The
-     * session binding is unscoped (no org context on the model), so the
-     * user check doubles as the tenancy check; mismatches 404 to avoid
-     * leaking session existence.
+     * Ownership, access and liveness checks shared by input and resize. The
+     * session binding is unscoped and org.role only checks the CURRENT
+     * organization, so the role in the server's organization is checked
+     * here; mismatches 404 to avoid leaking session existence.
      */
     private function guard(Request $request, TerminalSession $session): ?JsonResponse
     {
-        if ($session->user_id !== $request->user()->id) {
+        if ($session->user_id !== $request->user()->id || ! $session->holderHasAccess()) {
             return response()->json(['message' => 'Not found'], 404);
         }
 

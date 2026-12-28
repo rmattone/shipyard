@@ -77,7 +77,7 @@ class DatabaseInstallationService
         $installation->appendLog('Operating system verified (Ubuntu/Debian).');
     }
 
-    private function installMySQL(DatabaseInstallation $installation, string $password): void
+    private function installMySQL(DatabaseInstallation $installation, #[\SensitiveParameter] string $password): void
     {
         $installation->appendLog('Updating package lists...');
         $this->runCommand($installation, 'sudo DEBIAN_FRONTEND=noninteractive apt-get update -y', 120);
@@ -102,7 +102,7 @@ class DatabaseInstallationService
             'echo %s | base64 -d | sudo mysql --defaults-file=/etc/mysql/debian.cnf',
             escapeshellarg(base64_encode($sql))
         );
-        $this->runCommand($installation, $alterCmd, 30);
+        $this->runSecretCommand('Setting the MySQL root password', $alterCmd, 30);
 
         $installation->appendLog('Verifying MySQL service is active...');
         $result = $this->sshService->execute('sudo systemctl is-active mysql', 15);
@@ -119,7 +119,7 @@ class DatabaseInstallationService
         $installation->appendLog('MySQL is running and configured.');
     }
 
-    private function installPostgreSQL(DatabaseInstallation $installation, string $password): void
+    private function installPostgreSQL(DatabaseInstallation $installation, #[\SensitiveParameter] string $password): void
     {
         $installation->appendLog('Updating package lists...');
         $this->runCommand($installation, 'sudo DEBIAN_FRONTEND=noninteractive apt-get update -y', 120);
@@ -138,7 +138,7 @@ class DatabaseInstallationService
             'echo %s | base64 -d | sudo -u postgres psql',
             escapeshellarg(base64_encode($sql))
         );
-        $this->runCommand($installation, $alterCmd, 30);
+        $this->runSecretCommand('Setting the postgres user password', $alterCmd, 30);
 
         $installation->appendLog('Configuring pg_hba.conf for password authentication...');
         // Find pg_hba.conf location
@@ -433,7 +433,33 @@ class DatabaseInstallationService
         return $result;
     }
 
-    private function createDatabaseRecord(DatabaseInstallation $installation, string $password): void
+    /**
+     * Run a command that carries a credential. Neither the command nor its
+     * output may reach an exception, the installation log or the failed job
+     * record: base64 is reversible, and database errors quote the statement.
+     * Only the step, the exit code and the database error code are reported.
+     */
+    private function runSecretCommand(string $step, #[\SensitiveParameter] string $command, int $timeout): void
+    {
+        try {
+            $result = $this->sshService->execute($command, $timeout);
+        } catch (\Throwable) {
+            // Not chained as previous: its message contains the command.
+            $result = null;
+        }
+
+        if ($result === null) {
+            throw new RuntimeException("{$step} failed: the command could not be executed (connection lost?).");
+        }
+
+        if (! $result['success']) {
+            $code = preg_match('/\bERROR (\d{1,5}) \([A-Z0-9]{5}\)/', $result['output'], $matches) ? ", database error {$matches[1]}" : '';
+
+            throw new RuntimeException("{$step} failed (exit code {$result['exit_code']}{$code}).");
+        }
+    }
+
+    private function createDatabaseRecord(DatabaseInstallation $installation, #[\SensitiveParameter] string $password): void
     {
         $installation->appendLog('Creating database connection record...');
 

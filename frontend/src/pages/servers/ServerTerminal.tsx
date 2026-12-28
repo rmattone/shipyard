@@ -14,12 +14,14 @@ type Phase = 'idle' | 'connecting' | 'active' | 'ended'
 
 const ENDED_REASONS: Record<string, string> = {
   closed_by_user: 'Session closed.',
+  access_revoked: 'Closed because your access to this server was removed.',
   client_disconnected: 'Disconnected.',
   shell_exited: 'Shell exited.',
   idle_timeout: 'Closed after 15 minutes of inactivity.',
   max_duration: 'Closed after reaching the 2 hour session limit.',
   connection_error: 'The connection to the server was lost.',
   ssh_failed: 'Could not open an SSH session on this server.',
+  session_revoked: 'Closed because you were signed out.',
 }
 
 // The PTY lives inside the streaming request, so a dropped stream means a

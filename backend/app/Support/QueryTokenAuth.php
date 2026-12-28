@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * Resolves the user for the SSE routes, which sit outside auth:sanctum
@@ -15,10 +16,15 @@ use Illuminate\Support\Str;
  * ticket is short lived, works once, and only opens the stream it was
  * issued for. It says who is asking, not what they may see: each stream
  * controller still checks membership and role.
+ *
+ * A ticket and the stream it opens live no longer than the session token that
+ * requested it: signing out or changing the password ends both.
  */
 final class QueryTokenAuth
 {
     public const TICKET_TTL = 60; // seconds
+
+    private const SESSION_CHECK_INTERVAL = 1; // seconds between checks in a stream loop
 
     /** Path segments of the stream routes a ticket can be issued for. */
     public const STREAMS = ['deployments', 'database-installations', 'terminal-sessions', 'backup-runs'];
@@ -26,10 +32,14 @@ final class QueryTokenAuth
     public static function issueTicket(User $user, string $stream, int $id): string
     {
         $ticket = Str::random(64);
+        $session = $user->currentAccessToken();
 
         Cache::put(self::key($ticket), [
             'user_id' => $user->id,
             'path' => "api/{$stream}/{$id}/stream",
+            // Null only for a user that did not sign in with a token, which
+            // the panel never does.
+            'token_id' => $session instanceof PersonalAccessToken ? $session->id : null,
         ], self::TICKET_TTL);
 
         return $ticket;
@@ -57,10 +67,54 @@ final class QueryTokenAuth
             return null;
         }
 
+        $tokenId = $data['token_id'] ?? null;
+
+        if (! self::sessionIsValid($tokenId)) {
+            return null;
+        }
+
+        $request->attributes->set('stream_token_id', $tokenId);
+
         $user = User::find($data['user_id']);
         $request->setUserResolver(fn () => $user);
 
         return $user;
+    }
+
+    /**
+     * A check for the stream loops: false once the session that requested the
+     * ticket was revoked or expired. Cheap to call on every iteration, since
+     * it reads the database at most once per interval.
+     */
+    public static function sessionCheck(Request $request): \Closure
+    {
+        $tokenId = $request->attributes->get('stream_token_id');
+        $checkedAt = now();
+        $valid = true;
+
+        return function () use ($tokenId, &$checkedAt, &$valid): bool {
+            if ($valid && $checkedAt->diffInSeconds(now(), true) >= self::SESSION_CHECK_INTERVAL) {
+                $valid = self::sessionIsValid($tokenId);
+                $checkedAt = now();
+            }
+
+            return $valid;
+        };
+    }
+
+    /** Same expiry rules as Sanctum's guard: expires_at and the config window. */
+    private static function sessionIsValid(?int $tokenId): bool
+    {
+        if ($tokenId === null) {
+            return true;
+        }
+
+        $token = PersonalAccessToken::find($tokenId);
+        $window = config('sanctum.expiration');
+
+        return $token !== null
+            && ! $token->expires_at?->isPast()
+            && (! $window || $token->created_at->gt(now()->subMinutes((int) $window)));
     }
 
     private static function key(string $ticket): string

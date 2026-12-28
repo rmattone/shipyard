@@ -10,6 +10,13 @@ class DatabaseUser extends Model
 {
     use HasFactory;
 
+    public const STATUS_ACTIVE = 'active';
+
+    /** Requested, but the database server has not confirmed it yet. */
+    public const STATUS_CREATING = 'creating';
+
+    public const STATUS_REMOVING = 'removing';
+
     protected $fillable = [
         'database_id',
         'username',

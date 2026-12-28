@@ -30,10 +30,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    const token = localStorage.getItem('token')
+    if (localStorage.getItem('token')) {
+      localStorage.removeItem('user')
+      authApi.revokeStoredToken().catch(() => {
+        // Already expired, or it will expire by itself
+      })
+    }
+
+    // Only profile data: the session itself is in a cookie scripts cannot read
     const savedUser = localStorage.getItem('user')
 
-    if (token && savedUser) {
+    if (savedUser) {
       setUser(JSON.parse(savedUser))
       // Verify token is still valid
       authApi.getUser()
@@ -42,7 +49,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           persistUser(res.data)
         })
         .catch(() => {
-          localStorage.removeItem('token')
           localStorage.removeItem('user')
           setUser(null)
         })
@@ -54,8 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const response = await authApi.login(email, password)
-    const { user, token } = response.data
-    localStorage.setItem('token', token)
+    const { user } = response.data
     persistUser(user)
     setUser(user)
   }
@@ -64,7 +69,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await authApi.logout()
     } finally {
-      localStorage.removeItem('token')
       localStorage.removeItem('user')
       setUser(null)
     }
@@ -89,9 +93,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   ) => {
     const response = await invitationsApi.accept(token, data)
 
-    // The registration path returns credentials, mirroring login.
-    if (response.data.token && response.data.user) {
-      localStorage.setItem('token', response.data.token)
+    // The registration path signs the new user in, mirroring login.
+    if (response.data.user) {
       persistUser(response.data.user)
       setUser(response.data.user)
     } else {

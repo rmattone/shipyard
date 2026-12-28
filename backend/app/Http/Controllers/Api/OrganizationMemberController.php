@@ -7,6 +7,7 @@ use App\Models\Organization;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class OrganizationMemberController extends Controller
@@ -34,63 +35,83 @@ class OrganizationMemberController extends Controller
             'role' => ['required', Rule::in(Organization::ROLES)],
         ]);
 
-        $currentRole = $user->roleIn($organization);
+        return DB::transaction(function () use ($request, $organization, $user, $validated) {
+            $this->lockMembership($organization);
+            $this->authorizeOwner($request, $organization);
 
-        if (! $currentRole) {
-            return response()->json(['message' => 'Member not found.'], 404);
-        }
+            $currentRole = $user->roleIn($organization);
 
-        if ($currentRole === Organization::ROLE_OWNER
-            && $validated['role'] !== Organization::ROLE_OWNER
-            && $this->isLastOwner($organization)) {
+            if (! $currentRole) {
+                return response()->json(['message' => 'Member not found.'], 404);
+            }
+
+            if ($currentRole === Organization::ROLE_OWNER
+                && $validated['role'] !== Organization::ROLE_OWNER
+                && $this->isLastOwner($organization)) {
+                return response()->json([
+                    'message' => 'An organization must keep at least one owner.',
+                ], 422);
+            }
+
+            $organization->users()->updateExistingPivot($user->id, ['role' => $validated['role']]);
+
             return response()->json([
-                'message' => 'An organization must keep at least one owner.',
-            ], 422);
-        }
-
-        $organization->users()->updateExistingPivot($user->id, ['role' => $validated['role']]);
-
-        return response()->json([
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-            'role' => $validated['role'],
-        ]);
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'role' => $validated['role'],
+            ]);
+        });
     }
 
     public function destroy(Request $request, Organization $organization, User $user): JsonResponse
     {
-        $isSelf = $request->user()->is($user);
+        return DB::transaction(function () use ($request, $organization, $user) {
+            $this->lockMembership($organization);
 
-        // Owners can remove anyone; everyone can remove themselves (leave).
-        if ($isSelf) {
-            $this->authorizeMember($request, $organization);
-        } else {
-            $this->authorizeOwner($request, $organization);
-        }
+            $isSelf = $request->user()->is($user);
 
-        $role = $user->roleIn($organization);
+            // Owners can remove anyone; everyone can remove themselves (leave).
+            if ($isSelf) {
+                $this->authorizeMember($request, $organization);
+            } else {
+                $this->authorizeOwner($request, $organization);
+            }
 
-        if (! $role) {
-            return response()->json(['message' => 'Member not found.'], 404);
-        }
+            $role = $user->roleIn($organization);
 
-        if ($role === Organization::ROLE_OWNER && $this->isLastOwner($organization)) {
-            return response()->json([
-                'message' => 'An organization must keep at least one owner. Transfer ownership first.',
-            ], 422);
-        }
+            if (! $role) {
+                return response()->json(['message' => 'Member not found.'], 404);
+            }
 
-        $organization->users()->detach($user->id);
+            if ($role === Organization::ROLE_OWNER && $this->isLastOwner($organization)) {
+                return response()->json([
+                    'message' => 'An organization must keep at least one owner. Transfer ownership first.',
+                ], 422);
+            }
 
-        // Point their session at another organization (or none).
-        if ($user->current_organization_id === $organization->id) {
-            $user->forceFill([
-                'current_organization_id' => $user->organizations()->first()?->id,
-            ])->save();
-        }
+            $organization->users()->detach($user->id);
 
-        return response()->json(['message' => $isSelf ? 'You left the organization.' : 'Member removed.']);
+            // Point their session at another organization (or none).
+            if ($user->current_organization_id === $organization->id) {
+                $user->forceFill([
+                    'current_organization_id' => $user->organizations()->first()?->id,
+                ])->save();
+            }
+
+            return response()->json(['message' => $isSelf ? 'You left the organization.' : 'Member removed.']);
+        });
+    }
+
+    /**
+     * Membership changes of one organization run one at a time: whoever
+     * comes second must see the roles the first one left behind, or two
+     * owners could demote each other and leave nobody in charge. Call it
+     * first in the transaction, before any role is read.
+     */
+    private function lockMembership(Organization $organization): void
+    {
+        Organization::whereKey($organization->id)->lockForUpdate()->firstOrFail();
     }
 
     private function isLastOwner(Organization $organization): bool

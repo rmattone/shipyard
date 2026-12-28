@@ -192,4 +192,109 @@ class NginxConfigNamingTest extends TestCase
         $this->assertNotEmpty($moves, 'The redeployed config must land under the app-id name.');
         $this->assertContains('systemctl reload nginx', $this->executedCommands);
     }
+
+    /** @return array<int, string> commands that delete anything under /etc/nginx */
+    private function removals(): array
+    {
+        return $this->commandsContaining('rm -f');
+    }
+
+    public function test_cleanup_never_uses_a_stored_name_that_is_not_a_hostname(): void
+    {
+        $this->mockSsh();
+        $app = $this->makeApp();
+        $invalid = ['../../ssh/sshd_config', '../sites-available/other', 'default', 'a b.test', "x.test\n", '/etc/passwd'];
+
+        foreach ($invalid as $name) {
+            Application::whereKey($app->id)->update(['domain' => $name]);
+            app(NginxService::class)->deploy($app->fresh(), $invalid);
+            app(NginxService::class)->remove($app->fresh());
+        }
+
+        foreach ($this->removals() as $command) {
+            $this->assertMatchesRegularExpression(
+                "#^(sudo -n )?rm -f( '?/etc/nginx/sites-(enabled|available)/(shipyard-app-{$app->id}|example\.test)'?)+$#D",
+                $command
+            );
+        }
+    }
+
+    public function test_cleanup_skips_names_that_belong_to_another_application(): void
+    {
+        $this->mockSsh();
+        $app = $this->makeApp();
+        $other = Application::factory()->create(['server_id' => $app->server_id, 'domain' => 'only-on-the-app.test']);
+        Domain::factory()->primary()->create(['application_id' => $other->id, 'domain' => 'other.test']);
+        Application::whereKey($app->id)->update(['domain' => 'other.test']);
+
+        app(NginxService::class)->deploy($app->fresh(), ['OTHER.test', 'only-on-the-app.test', "shipyard-app-{$other->id}"]);
+        app(NginxService::class)->remove($app->fresh());
+
+        $all = strtolower(implode("\n", $this->removals()));
+        $this->assertStringNotContainsString('other.test', $all);
+        $this->assertStringNotContainsString('only-on-the-app.test', $all);
+        $this->assertStringNotContainsString("shipyard-app-{$other->id}", $all);
+        $this->assertStringContainsString('sites-enabled/example.test', $all);
+    }
+
+    public function test_cleanup_keeps_a_file_that_does_not_serve_the_domain(): void
+    {
+        $this->mockSsh();
+        $app = $this->makeApp();
+        $this->fakeResults['grep '] = ['output' => '', 'exit_code' => 1, 'success' => false];
+
+        app(NginxService::class)->deploy($app);
+
+        $this->assertSame([], $this->removals());
+    }
+
+    public function test_the_ownership_check_matches_generated_configs_only(): void
+    {
+        $this->mockSsh();
+        $app = $this->makeApp();
+        $service = app(NginxService::class);
+        $service->deploy($app);
+
+        $grep = $this->commandsContaining('grep ')[0];
+        $dir = sys_get_temp_dir().'/nginx-'.uniqid();
+        mkdir($dir);
+        $local = preg_replace("#'/etc/nginx/sites-\w+/#", "'{$dir}/", preg_replace('/^sudo -n /', '', $grep));
+
+        $matches = function (string $content) use ($dir, $local): bool {
+            file_put_contents("{$dir}/example.test", $content);
+            exec($local, $output, $code);
+
+            return $code === 0;
+        };
+
+        $this->assertTrue($matches($service->generateConfig($app)));
+        $this->assertTrue($matches("server {\n  server_name www.a.test example.test;\n}"));
+        $this->assertFalse($matches("server {\n  server_name example.test.evil sub.example.test examplextest;\n}"));
+        $this->assertFalse($matches("# server_name example.test;\n"));
+
+        unlink("{$dir}/example.test");
+        rmdir($dir);
+    }
+
+    public function test_applications_only_accept_real_domains(): void
+    {
+        $this->mockSsh();
+        $user = $this->createOrgUser();
+        $app = Application::factory()->create(['domain' => 'old.test']);
+        $payload = [
+            'server_id' => $app->server_id,
+            'name' => 'Shop',
+            'type' => 'static',
+            'repository_url' => 'git@gitlab.com:test/repo.git',
+        ];
+
+        foreach (['../../passwd', 'default', 'a.test b.test', "a.test;\n}"] as $domain) {
+            $this->actingAs($user)->postJson('/api/applications', [...$payload, 'domain' => $domain])
+                ->assertStatus(422)->assertJsonValidationErrors('domain');
+            $this->putJson("/api/applications/{$app->id}", ['domain' => $domain])
+                ->assertStatus(422)->assertJsonValidationErrors('domain');
+        }
+
+        $this->postJson('/api/applications', [...$payload, 'domain' => 'shop.example.com'])->assertCreated();
+    }
 }

@@ -8,11 +8,17 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class Application extends Model
 {
     use BelongsToOrganizationThroughParent, HasFactory;
+
+    /** Whether the server confirmed the last Nginx config sent to it. */
+    public const NGINX_PUBLISHED = 'published';
+
+    public const NGINX_FAILED = 'failed';
 
     protected static function organizationParentRelation(): string
     {
@@ -374,6 +380,22 @@ SCRIPT;
     }
 
     /**
+     * Run the "is something in progress?" check and the creation of the
+     * deployment as one step. Every entry point (panel, webhook, rollback)
+     * goes through here, so a second request waits and then sees the first.
+     * Jobs must be dispatched with afterCommit(), or a worker could start
+     * before the record is visible.
+     */
+    public function lockForDeployment(\Closure $callback): mixed
+    {
+        return DB::transaction(function () use ($callback) {
+            static::whereKey($this->id)->lockForUpdate()->firstOrFail();
+
+            return $callback();
+        });
+    }
+
+    /**
      * Whether a deployment or rollback is already queued or running for this
      * application. Used to reject concurrent pipeline runs.
      */
@@ -460,21 +482,43 @@ SCRIPT;
     }
 
     /**
+     * pm2 is typically installed via nvm and is not on the PATH of a
+     * non-interactive SSH session. Must run in the same command as pm2.
+     */
+    private const NVM_SETUP = [
+        'export NVM_DIR="$HOME/.nvm"',
+        '[ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"',
+        '[ -s "/usr/local/nvm/nvm.sh" ] && \\. "/usr/local/nvm/nvm.sh"',
+    ];
+
+    /**
+     * Build the command that stops a PM2 process and forgets it. A process
+     * that is not there is not an error.
+     */
+    public function buildPm2DeleteCommand(string $processName): string
+    {
+        $parts = self::NVM_SETUP;
+
+        if (! empty($this->node_version)) {
+            $parts[] = 'nvm use '.escapeshellarg($this->node_version).' >/dev/null 2>&1';
+        }
+
+        $parts[] = 'pm2 delete '.escapeshellarg($processName).' 2>/dev/null';
+        $parts[] = 'pm2 save 2>/dev/null || true';
+
+        return implode('; ', $parts);
+    }
+
+    /**
      * Build the command that restarts (or starts) the PM2 process for this app.
-     * Sources nvm first: pm2 is typically installed via nvm and is not on the
-     * PATH of a non-interactive SSH session. Used after atomic release
-     * activation and after rollbacks.
+     * Used after atomic release activation and after rollbacks.
      */
     public function buildPm2RestartCommand(): string
     {
         $appName = Str::slug($this->name);
         $workingDir = $this->usesAtomicDeployments() ? $this->getCurrentPath() : $this->deploy_path;
 
-        $parts = [
-            'export NVM_DIR="$HOME/.nvm"',
-            '[ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"',
-            '[ -s "/usr/local/nvm/nvm.sh" ] && \\. "/usr/local/nvm/nvm.sh"',
-        ];
+        $parts = self::NVM_SETUP;
 
         if (! empty($this->node_version)) {
             $parts[] = "nvm use {$this->node_version} || nvm install {$this->node_version}";
