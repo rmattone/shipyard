@@ -10,6 +10,7 @@ use Tests\TestCase;
 /**
  * A stored credential only ever goes to the provider type and host it was
  * entered for: changing either one requires entering a credential again.
+ * Hosts are literal addresses so that no name lookup is ever needed.
  */
 class GitProviderCredentialDestinationTest extends TestCase
 {
@@ -23,7 +24,7 @@ class GitProviderCredentialDestinationTest extends TestCase
 
         return GitProvider::factory()->create([
             'type' => 'gitlab',
-            'host' => 'git.first.example',
+            'host' => '8.8.8.8',
             'access_token' => self::TOKEN,
             'private_key' => null,
             ...$attributes,
@@ -36,13 +37,13 @@ class GitProviderCredentialDestinationTest extends TestCase
         $provider = $this->provider();
         $url = "/api/git-providers/{$provider->id}";
 
-        foreach ([['host' => 'git.second.example'], ['host' => 'git.second.example', 'access_token' => ''], ['host' => null], ['type' => 'github']] as $change) {
+        foreach ([['host' => '1.1.1.1'], ['host' => '1.1.1.1', 'access_token' => ''], ['host' => null], ['type' => 'github']] as $change) {
             $this->putJson($url, $change)->assertStatus(422)->assertJsonValidationErrors('access_token');
             $this->postJson("{$url}/test")->assertOk();
         }
 
-        $this->assertSame('git.first.example', $provider->fresh()->host);
-        Http::assertNotSent(fn ($request) => parse_url($request->url(), PHP_URL_HOST) !== 'git.first.example');
+        $this->assertSame('8.8.8.8', $provider->fresh()->host);
+        Http::assertNotSent(fn ($request) => parse_url($request->url(), PHP_URL_HOST) !== '8.8.8.8');
     }
 
     public function test_a_new_token_is_the_only_one_sent_to_the_new_host(): void
@@ -51,13 +52,13 @@ class GitProviderCredentialDestinationTest extends TestCase
         $provider = $this->provider();
 
         $this->putJson("/api/git-providers/{$provider->id}", [
-            'host' => 'git.second.example',
+            'host' => '1.1.1.1',
             'access_token' => 'token-of-the-second-host',
         ])->assertOk();
         $this->postJson("/api/git-providers/{$provider->id}/test")->assertOk();
 
         Http::assertSentCount(1);
-        Http::assertSent(fn ($request) => parse_url($request->url(), PHP_URL_HOST) === 'git.second.example'
+        Http::assertSent(fn ($request) => parse_url($request->url(), PHP_URL_HOST) === '1.1.1.1'
             && $request->hasHeader('PRIVATE-TOKEN', 'token-of-the-second-host'));
     }
 
@@ -66,7 +67,7 @@ class GitProviderCredentialDestinationTest extends TestCase
         $provider = $this->provider();
 
         $this->putJson("/api/git-providers/{$provider->id}", [
-            'host' => 'git.second.example',
+            'host' => '1.1.1.1',
             'private_key' => 'new-key',
         ])->assertOk()->assertJson(['has_access_token' => false, 'has_private_key' => true]);
 
