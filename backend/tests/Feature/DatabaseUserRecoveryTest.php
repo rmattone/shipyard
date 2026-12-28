@@ -31,7 +31,7 @@ class DatabaseUserRecoveryTest extends TestCase
     /** @var array<string, bool> Accounts that exist on the simulated server. */
     private array $accounts = [];
 
-    /** What happens to the next CREATE or DROP: null, 'refused' or 'lost' (applied, but the answer never arrives). */
+    /** What happens to the next CREATE or DROP: null, 'refused', 'lost' (applied, but the answer never arrives) or 'disconnected' (the same, reported by the database client). */
     private ?string $next = null;
 
     private int $changes = 0;
@@ -87,7 +87,31 @@ class DatabaseUserRecoveryTest extends TestCase
             throw new RuntimeException('SSH command could not be executed (connection lost?)');
         }
 
+        if ($mode === 'disconnected') {
+            return $this->database->isMySQL()
+                ? ['output' => 'ERROR 2013 (HY000) at line 1: Lost connection to MySQL server during query', 'exit_code' => 1, 'success' => false]
+                : ['output' => 'server closed the connection unexpectedly', 'exit_code' => 2, 'success' => false];
+        }
+
         return $ok();
+    }
+
+    #[DataProvider('engines')]
+    public function test_a_connection_lost_by_the_database_client_can_be_finished(string $type): void
+    {
+        $this->setUpServer($type);
+        $this->next = 'disconnected';
+
+        $this->create()->assertStatus(500);
+        $this->assertDatabaseHas('database_users', ['username' => 'shop', 'status' => 'creating']);
+
+        $id = $this->create()->assertCreated()->json('id');
+
+        $this->next = 'disconnected';
+        $this->remove($id)->assertStatus(500);
+        $this->assertDatabaseHas('database_users', ['id' => $id, 'status' => 'removing']);
+
+        $this->remove($id)->assertNoContent();
     }
 
     #[DataProvider('engines')]

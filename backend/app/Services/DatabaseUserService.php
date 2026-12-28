@@ -146,12 +146,14 @@ class DatabaseUserService
     }
 
     /**
-     * The drivers put the exit code of the command in the exception. Without
-     * a positive one (timeout, lost connection) the change may have happened.
+     * The drivers put the exit code of the command in the exception. Both
+     * clients exit with 1 when the server answered with an error. Anything
+     * else (timeout, killed client, psql's 2 for a lost connection) means the
+     * change may have happened.
      */
     private function serverRefused(RuntimeException $e): bool
     {
-        return $e->getCode() > 0;
+        return $e->getCode() === 1;
     }
 
     /**
