@@ -24,7 +24,7 @@ class ScheduledTaskAppCleanupTest extends TestCase
     {
         Queue::fake();
         $this->mock(NginxService::class, function ($mock) {
-            $mock->shouldReceive('remove');
+            $mock->shouldReceive('remove')->andReturnTrue();
         });
 
         $user = $this->createOrgUser();

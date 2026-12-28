@@ -18,6 +18,7 @@ use App\Services\SSHService;
 use App\Support\CurrentOrganization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -220,19 +221,30 @@ class ApplicationController extends Controller
     {
         $deleteFiles = $request->boolean('delete_files', false);
 
-        // Remove nginx config
+        // The record is what lets someone repeat the cleanup, so it stays
+        // until the server confirms it. Every step can run again safely.
+        // `force` is the way out for a server that no longer exists.
         try {
-            $this->nginxService->remove($application);
-        } catch (\Exception $e) {
-            // Log but continue with deletion
-        }
+            if (! $this->nginxService->remove($application)) {
+                throw new \RuntimeException('Nginx could not be reloaded, so the site may still be served.');
+            }
 
-        // Delete files from server if requested
-        if ($deleteFiles) {
-            try {
+            if ($deleteFiles) {
                 $this->deleteServerFiles($application);
-            } catch (\Exception $e) {
-                // Log but continue with deletion
+            }
+        } catch (\Exception $e) {
+            Log::warning('Application cleanup on the server failed', [
+                'application_id' => $application->id,
+                'server_id' => $application->server_id,
+                'forced' => $request->boolean('force'),
+                'error' => $e->getMessage(),
+            ]);
+
+            if (! $request->boolean('force')) {
+                return response()->json([
+                    'message' => 'The application was not deleted because the cleanup on the server failed. You can try again. '.$e->getMessage(),
+                    'cleanup_failed' => true,
+                ], 502);
             }
         }
 
@@ -277,11 +289,17 @@ class ApplicationController extends Controller
 
         // Remove the deployment directory, but only if it is a safe,
         // sufficiently deep path (never bare prefixes like /home/ or /var/www).
-        if ($this->isSafeDeployPath($deployPath)) {
-            $sshService->execute('rm -rf '.escapeshellarg($deployPath));
+        if (! $this->isSafeDeployPath($deployPath)) {
+            $sshService->disconnect();
+            throw new \RuntimeException('The deploy path is not safe to delete automatically. Remove the files by hand and delete the application without deleting files.');
         }
 
+        $result = $sshService->execute('rm -rf '.escapeshellarg($deployPath));
         $sshService->disconnect();
+
+        if (! $result['success']) {
+            throw new \RuntimeException('The application files could not be removed: '.trim($result['output']));
+        }
     }
 
     /**

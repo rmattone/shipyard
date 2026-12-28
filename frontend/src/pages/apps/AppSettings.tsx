@@ -47,6 +47,8 @@ export default function AppSettings() {
   const [deleting, setDeleting] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [deleteFiles, setDeleteFiles] = useState(false)
+  const [cleanupError, setCleanupError] = useState<string | null>(null)
+  const [forceDelete, setForceDelete] = useState(false)
   const [activeSection, setActiveSection] = useSectionParam(SECTIONS, 'general')
 
   // Form states
@@ -262,20 +264,32 @@ export default function AppSettings() {
     }
   }
 
+  const closeDeleteDialog = () => {
+    setShowDeleteDialog(false)
+    setDeleteFiles(false)
+    setCleanupError(null)
+    setForceDelete(false)
+  }
+
   const handleDeleteApp = async () => {
     if (!app) return
     setDeleting(true)
     try {
-      await applicationsApi.delete(app.id, { deleteFiles })
-      toast.success(deleteFiles ? 'Application and server files deleted' : 'Application deleted')
+      await applicationsApi.delete(app.id, { deleteFiles, force: forceDelete })
+      toast.success(deleteFiles && !forceDelete ? 'Application and server files deleted' : 'Application deleted')
       navigate(`/servers/${app.server_id}`)
     } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      toast.error(err.response?.data?.message || 'Failed to delete application')
+      const err = error as { response?: { data?: { message?: string; cleanup_failed?: boolean } } }
+      const message = err.response?.data?.message || 'Failed to delete application'
+      if (err.response?.data?.cleanup_failed) {
+        // Keep the dialog open: the person can retry or give up the cleanup
+        setCleanupError(message)
+        return
+      }
+      toast.error(message)
+      closeDeleteDialog()
     } finally {
       setDeleting(false)
-      setShowDeleteDialog(false)
-      setDeleteFiles(false)
     }
   }
 
@@ -766,8 +780,8 @@ export default function AppSettings() {
 
       {/* Delete Dialog */}
       <AlertDialog open={showDeleteDialog} onOpenChange={(open) => {
-        setShowDeleteDialog(open)
-        if (!open) setDeleteFiles(false)
+        if (open) setShowDeleteDialog(true)
+        else closeDeleteDialog()
       }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -806,12 +820,31 @@ export default function AppSettings() {
                 </p>
               </div>
             )}
+
+            {cleanupError && (
+              <div className="mt-4 space-y-3 rounded-lg border border-destructive/50 p-3">
+                <p role="alert" className="text-sm text-destructive break-words">{cleanupError}</p>
+                <div className="flex items-start space-x-3">
+                  <Checkbox
+                    id="force-delete"
+                    checked={forceDelete}
+                    onCheckedChange={(checked) => setForceDelete(checked === true)}
+                  />
+                  <label htmlFor="force-delete" className="text-sm leading-snug cursor-pointer">
+                    Delete from ShipYard even if the cleanup fails. The site or its files may remain on the server.
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
 
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleDeleteApp}
+              onClick={(event) => {
+                event.preventDefault()
+                handleDeleteApp()
+              }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               disabled={deleting}
             >
