@@ -119,6 +119,25 @@ export interface Application {
   created_at: string
 }
 
+// What a server page lists about each application; no logs or history
+export interface ApplicationSummary
+  extends Pick<Application, 'id' | 'server_id' | 'name' | 'type' | 'domain' | 'repository_url' | 'branch' | 'status'> {
+  tags: Pick<Tag, 'id' | 'name' | 'color'>[]
+  last_deployment: Pick<Deployment, 'id' | 'status' | 'created_at'> | null
+}
+
+export interface ServerApplicationsPage {
+  data: ApplicationSummary[]
+  current_page: number
+  last_page: number
+  // Applications that match the tag filter, on all pages
+  total: number
+  active: number
+  failed: number
+  // Applications on the server, ignoring the filter
+  server_total: number
+}
+
 export interface ScheduledTask {
   id: number
   server_id: number
@@ -1008,6 +1027,10 @@ export const gitProvidersApi = {
 // Applications
 export const applicationsApi = {
   list: () => api.get<Application[]>('/applications'),
+  listForServer: (serverId: number, options: { page?: number; tagIds?: number[] } = {}) =>
+    api.get<ServerApplicationsPage>('/servers/' + serverId + '/applications', {
+      params: { page: options.page ?? 1, tags: options.tagIds },
+    }),
   importFromServer: (serverId: number) =>
     api.post<{
       imported: Application[]

@@ -27,6 +27,7 @@ use App\Http\Controllers\Api\OrganizationMemberController;
 use App\Http\Controllers\Api\PhpUpdateController;
 use App\Http\Controllers\Api\RollbackController;
 use App\Http\Controllers\Api\ScheduledTaskController;
+use App\Http\Controllers\Api\ServerApplicationController;
 use App\Http\Controllers\Api\ServerController;
 use App\Http\Controllers\Api\ServerSshKeyController;
 use App\Http\Controllers\Api\ServerUserController;
@@ -128,6 +129,7 @@ Route::middleware(['auth:sanctum', 'org.context', 'org.writes'])->group(function
     });
 
     // Tags (server-scoped)
+    Route::get('/servers/{server}/applications', [ServerApplicationController::class, 'index']);
     Route::get('/servers/{server}/tags', [TagController::class, 'index']);
     Route::post('/servers/{server}/tags', [TagController::class, 'store']);
     Route::put('/servers/{server}/tags/{tag}', [TagController::class, 'update']);
