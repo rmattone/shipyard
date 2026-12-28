@@ -108,14 +108,14 @@ class TerminalController extends Controller
     }
 
     /**
-     * Ownership and liveness checks shared by input and resize. The
-     * session binding is unscoped (no org context on the model), so the
-     * user check doubles as the tenancy check; mismatches 404 to avoid
-     * leaking session existence.
+     * Ownership, access and liveness checks shared by input and resize. The
+     * session binding is unscoped and org.role only checks the CURRENT
+     * organization, so the role in the server's organization is checked
+     * here; mismatches 404 to avoid leaking session existence.
      */
     private function guard(Request $request, TerminalSession $session): ?JsonResponse
     {
-        if ($session->user_id !== $request->user()->id) {
+        if ($session->user_id !== $request->user()->id || ! $session->holderHasAccess()) {
             return response()->json(['message' => 'Not found'], 404);
         }
 

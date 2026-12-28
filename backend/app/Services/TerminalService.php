@@ -28,6 +28,8 @@ class TerminalService
 
     public const STALE_AFTER = 60; // seconds without last_seen_at touch
 
+    public const ACCESS_CHECK_INTERVAL = 1; // seconds between role re-checks while streaming
+
     public const READ_TIMEOUT = 0.05; // the stream loop's poll clock
 
     /**

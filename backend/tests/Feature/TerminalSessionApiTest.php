@@ -211,4 +211,63 @@ class TerminalSessionApiTest extends TestCase
         $this->assertSame('ended', $fresh->status);
         $this->assertSame('closed_by_user', $fresh->ended_reason);
     }
+
+    public function test_input_and_resize_are_refused_after_losing_access_to_the_server_organization(): void
+    {
+        foreach (['removed', 'demoted'] as $case) {
+            [$user, $session] = $this->activeSessionOfUserWithAnotherOrganization();
+            $serverOrganization = $session->server->organization;
+
+            $case === 'removed'
+                ? $serverOrganization->users()->detach($user->id)
+                : $serverOrganization->users()->updateExistingPivot($user->id, ['role' => Organization::ROLE_MEMBER]);
+
+            Redis::shouldReceive('lpush')->never();
+
+            $this->actingAs($user)->postJson(
+                "/api/terminal-sessions/{$session->id}/input",
+                ['d' => base64_encode('whoami')]
+            )->assertNotFound();
+
+            $this->actingAs($user)->postJson(
+                "/api/terminal-sessions/{$session->id}/resize",
+                ['cols' => 100, 'rows' => 40]
+            )->assertNotFound();
+        }
+    }
+
+    public function test_input_still_works_while_the_holder_works_in_another_organization(): void
+    {
+        [$user, $session] = $this->activeSessionOfUserWithAnotherOrganization();
+
+        Redis::shouldReceive('lpush')->once()->andReturn(1);
+        Redis::shouldReceive('expire')->once()->andReturn(true);
+
+        $this->actingAs($user)->postJson(
+            "/api/terminal-sessions/{$session->id}/input",
+            ['d' => base64_encode('ls')]
+        )->assertOk();
+    }
+
+    /**
+     * An admin with an open terminal who also owns a second organization,
+     * which is the current one, so org.role:admin passes on that one.
+     */
+    private function activeSessionOfUserWithAnotherOrganization(): array
+    {
+        $user = $this->createOrgUser(Organization::ROLE_ADMIN);
+        $session = TerminalSession::factory()->create([
+            'user_id' => $user->id,
+            'server_id' => Server::factory()->create()->id,
+            'status' => 'active',
+        ]);
+        $session->load('server.organization');
+
+        $own = Organization::factory()->create();
+        $own->users()->attach($user->id, ['role' => Organization::ROLE_OWNER]);
+        $user->forceFill(['current_organization_id' => $own->id])->save();
+        CurrentOrganization::forget();
+
+        return [$user, $session];
+    }
 }
