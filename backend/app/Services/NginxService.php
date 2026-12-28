@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Application;
 use App\Models\Domain;
 use App\Models\Server;
+use App\Rules\DomainName;
 use App\Support\RemoteSudo;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -48,20 +49,38 @@ class NginxService
      * app-id naming convention (its domain names), plus any extra names the
      * caller knows about (e.g. a just-renamed domain).
      *
+     * These names become file paths in an rm run as root, and rows saved
+     * before domains were validated can hold anything, so names that are not
+     * hostnames are dropped, and so are names that belong to another app.
+     *
      * @param  array<int, string>  $extraNames
      * @return array<int, string>
      */
     private function legacyConfigNames(Application $app, array $extraNames = []): array
     {
         $names = array_merge($app->allDomainNames(), [$app->domain], $extraNames);
-        $names = array_unique(array_filter($names));
+        $names = array_unique(array_filter($names, fn ($name) => is_string($name) && DomainName::isServerName($name)));
 
-        return array_values(array_diff($names, [$this->configName($app)]));
+        // Unscoped: the other app may belong to another organization.
+        $takenDomains = Domain::withoutGlobalScopes()
+            ->where('application_id', '!=', $app->id)
+            ->whereIn('domain', $names)
+            ->pluck('domain');
+        $takenApplications = Application::withoutGlobalScopes()
+            ->where('server_id', $app->server_id)
+            ->whereKeyNot($app->id)
+            ->whereIn('domain', $names)
+            ->pluck('domain');
+        $taken = $takenDomains->merge($takenApplications)->map(fn ($name) => strtolower($name))->all();
+
+        return array_values(array_filter($names, fn ($name) => ! in_array(strtolower($name), $taken, true)));
     }
 
     /**
      * Remove config files deployed under the given legacy (domain-based)
-     * names. Assumes an open SSH connection; does not reload nginx.
+     * names. A file goes only if its own server_name lists that name, as every
+     * ShipYard template did; a file that merely shares the name is not ours.
+     * Assumes an open SSH connection; does not reload nginx.
      *
      * @param  array<int, string>  $names
      */
@@ -70,7 +89,15 @@ class NginxService
         foreach ($names as $name) {
             $enabled = escapeshellarg("/etc/nginx/sites-enabled/{$name}");
             $available = escapeshellarg("/etc/nginx/sites-available/{$name}");
-            $this->sshService->execute(RemoteSudo::wrap($server, "rm -f {$enabled} {$available}"));
+
+            $pattern = escapeshellarg(
+                '^[[:space:]]*server_name[[:space:]]([^;#]*[[:space:]])?'.str_replace(['.', '*'], ['\\.', '\\*'], $name).'[[:space:];]'
+            );
+            $ours = $this->sshService->execute(RemoteSudo::wrap($server, "grep -qsiE -e {$pattern} {$enabled} {$available}"));
+
+            if ($ours['success']) {
+                $this->sshService->execute(RemoteSudo::wrap($server, "rm -f {$enabled} {$available}"));
+            }
         }
     }
 

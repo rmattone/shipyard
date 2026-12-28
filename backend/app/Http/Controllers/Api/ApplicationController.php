@@ -9,6 +9,7 @@ use App\Jobs\ProcessScheduledTaskRemoval;
 use App\Models\Application;
 use App\Models\Deployment;
 use App\Models\Server;
+use App\Rules\DomainName;
 use App\Services\ApplicationImportService;
 use App\Services\CertbotService;
 use App\Services\DomainDnsService;
@@ -69,7 +70,7 @@ class ApplicationController extends Controller
             'node_version' => ['nullable', 'string', 'max:50', 'regex:/^[A-Za-z0-9._-]+$/'],
             'port' => 'nullable|integer|min:1|max:65535',
             'php_version' => ['nullable', 'string', 'regex:/^\d+\.\d+$/'],
-            'domain' => 'nullable|string|max:255',
+            'domain' => ['nullable', 'string', 'max:255', new DomainName],
             'repository_url' => 'required|string|max:255',
             'branch' => 'nullable|string|max:255',
             'deploy_path' => ['nullable', 'string', 'max:255', $this->deployPathRule()],
@@ -155,7 +156,7 @@ class ApplicationController extends Controller
             'node_version' => ['nullable', 'string', 'max:50', 'regex:/^[A-Za-z0-9._-]+$/'],
             'port' => 'nullable|integer|min:1|max:65535',
             'php_version' => ['nullable', 'string', 'regex:/^\d+\.\d+$/'],
-            'domain' => 'sometimes|required|string|max:255',
+            'domain' => ['sometimes', 'required', 'string', 'max:255', new DomainName],
             'repository_url' => 'sometimes|required|string|max:255',
             'branch' => 'nullable|string|max:255',
             'deploy_path' => ['sometimes', 'required', 'string', 'max:255', $this->deployPathRule()],
