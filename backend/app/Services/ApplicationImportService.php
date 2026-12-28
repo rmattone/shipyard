@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Application;
 use App\Models\EnvironmentVariable;
 use App\Models\Server;
+use App\Rules\DomainName;
 use App\Support\EnvFile;
 use Illuminate\Support\Str;
 
@@ -305,7 +306,7 @@ class ApplicationImportService
 
             $names = [];
             if (preg_match('/^\s*server_name\s+([^;]+);/m', $body, $mm)) {
-                $names = array_values(array_filter(preg_split('/\s+/', trim($mm[1])), fn ($n) => $n !== '_'));
+                $names = array_values(array_filter(preg_split('/\s+/', trim($mm[1])), fn ($n) => DomainName::isServerName($n)));
             }
 
             $blocks[] = [
