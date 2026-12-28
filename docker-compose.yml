@@ -30,6 +30,8 @@ services:
       - ./frontend/dist:/var/www/html/public/app
       - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf
       - ./docker/nginx/shipyard-app.conf:/etc/nginx/snippets/shipyard-app.conf
+      - ./docker/nginx/log-format.conf:/etc/nginx/conf.d/00-shipyard-log-format.conf
+      - ./docker/nginx/access-log.conf:/etc/nginx/snippets/shipyard-access-log.conf
     networks:
       - server-mgmt
     depends_on:
