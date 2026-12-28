@@ -164,6 +164,27 @@ class NginxPublicationTest extends TestCase
         $this->assertSame('published', $app->fresh()->nginx_status);
     }
 
+    public function test_a_domain_change_that_is_saved_but_not_published_says_so(): void
+    {
+        $app = $this->application();
+        $old = $app->domains()->first();
+        $new = Domain::factory()->create(['application_id' => $app->id, 'domain' => 'new.example.com']);
+        $this->actingAs($this->user);
+
+        $this->failing = 'systemctl reload nginx';
+        $message = $this->putJson("/api/applications/{$app->id}/domains/{$new->id}/primary")
+            ->assertUnprocessable()->json('message');
+        $this->assertStringContainsString('The primary domain was changed, but', $message);
+        $this->assertTrue($new->fresh()->is_primary);
+        $this->assertSame('failed', $app->fresh()->nginx_status);
+
+        $this->failing = 'systemctl reload nginx';
+        $message = $this->deleteJson("/api/applications/{$app->id}/domains/{$old->id}")
+            ->assertUnprocessable()->json('message');
+        $this->assertStringContainsString('The domain was removed from ShipYard, but', $message);
+        $this->assertModelMissing($old);
+    }
+
     private function create(string $name)
     {
         return $this->actingAs($this->user)->postJson('/api/applications', [
