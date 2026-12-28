@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\NotificationChannel;
+use App\Services\Notifications\NotificationQuotaException;
 use App\Services\Notifications\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -93,6 +94,11 @@ class NotificationChannelController extends Controller
                 'success' => true,
                 'message' => 'Test notification sent.',
             ]);
+        } catch (NotificationQuotaException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 429);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
