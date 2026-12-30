@@ -133,6 +133,34 @@ class OrganizationInvitationTest extends TestCase
         ])->assertOk()->assertJsonPath('email', 'new@example.com');
     }
 
+    public function test_an_accepted_invitation_cannot_be_accepted_again(): void
+    {
+        $invitation = $this->invite();
+        $accept = fn () => $this->postJson("/api/invitations/{$invitation->token}/accept", [
+            'name' => 'New Person',
+            'password' => 'super-secret-password',
+            'password_confirmation' => 'super-secret-password',
+        ]);
+
+        $accept()->assertCreated();
+        $accept()->assertNotFound();
+    }
+
+    public function test_a_failure_while_accepting_leaves_no_account_behind(): void
+    {
+        $invitation = $this->invite();
+        OrganizationInvitation::deleting(fn () => throw new \RuntimeException('Database unavailable'));
+
+        $this->postJson("/api/invitations/{$invitation->token}/accept", [
+            'name' => 'New Person',
+            'password' => 'super-secret-password',
+            'password_confirmation' => 'super-secret-password',
+        ])->assertServerError();
+
+        $this->assertDatabaseMissing('users', ['email' => 'new@example.com']);
+        $this->assertDatabaseHas('organization_invitations', ['id' => $invitation->id]);
+    }
+
     public function test_accept_for_an_existing_account_requires_being_logged_in_as_the_invitee(): void
     {
         $invitee = $this->createOrgUser();

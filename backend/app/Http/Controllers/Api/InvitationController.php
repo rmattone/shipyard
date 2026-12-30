@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\SessionCookie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 
@@ -36,10 +37,23 @@ class InvitationController extends Controller
 
     public function accept(Request $request, string $token): JsonResponse
     {
-        $invitation = OrganizationInvitation::where('token', $token)->first();
+        if (OrganizationInvitation::where('token', $token)->doesntExist()) {
+            return response()->json(['message' => 'Invitation not found.'], 404);
+        }
+
+        return DB::transaction(fn () => $this->acceptLocked($request, $token));
+    }
+
+    /**
+     * Runs in a transaction. The lock makes simultaneous requests for the
+     * same invitation wait, so only the first one finds it.
+     */
+    private function acceptLocked(Request $request, string $token): JsonResponse
+    {
+        $invitation = OrganizationInvitation::where('token', $token)->lockForUpdate()->first();
 
         if (! $invitation) {
-            return response()->json(['message' => 'Invitation not found.'], 404);
+            return response()->json(['message' => 'This invitation is no longer available.'], 410);
         }
 
         if ($invitation->isExpired()) {
