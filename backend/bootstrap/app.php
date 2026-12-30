@@ -10,6 +10,7 @@ use Illuminate\Auth\Middleware\EnsureEmailIsVerified;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
@@ -28,6 +29,9 @@ return Application::configure(basePath: dirname(__DIR__))
             AuthenticateFromSessionCookie::class,
             EnsureFrontendRequestsAreStateful::class,
         ]);
+
+        // The login page belongs to the frontend: there is no 'login' route
+        $middleware->redirectGuestsTo(fn () => null);
 
         // Applies the 'api' rate limiter (defined in AppServiceProvider) to
         // every API route
@@ -56,5 +60,8 @@ return Application::configure(basePath: dirname(__DIR__))
         );
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        // The API answers in JSON even when the client does not ask for it
+        $exceptions->shouldRenderJsonWhen(
+            fn (Request $request) => $request->is('api/*') || $request->expectsJson()
+        );
     })->create();
