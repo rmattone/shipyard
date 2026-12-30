@@ -52,14 +52,23 @@ class SendDeploymentNotification implements ShouldQueue
             try {
                 $notificationService->send($channel, $payload);
             } catch (\Throwable $e) {
-                // One bad channel never blocks the rest.
-                Log::warning("Notification channel '{$channel->name}' ({$channel->type}) failed for deployment {$this->deployment->id}: {$e->getMessage()}");
+                // One bad channel never blocks the rest. The error message is
+                // left out because it may have the URL, which has credentials.
+                Log::warning('Deployment notification failed', [
+                    'channel_id' => $channel->id,
+                    'type' => $channel->type,
+                    'deployment_id' => $this->deployment->id,
+                    'exception' => $e::class,
+                ]);
             }
         }
     }
 
     public function failed(\Throwable $exception): void
     {
-        Log::warning("Deployment notification job failed for deployment {$this->deployment->id}: {$exception->getMessage()}");
+        Log::warning('Deployment notification job failed', [
+            'deployment_id' => $this->deployment->id,
+            'exception' => $exception::class,
+        ]);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Services\Notifications;
 
 use App\Models\NotificationChannel;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 
 class DiscordDriver implements NotificationDriverInterface
@@ -29,9 +30,14 @@ class DiscordDriver implements NotificationDriverInterface
             $embed['description'] = "```\n{$excerpt}\n```";
         }
 
-        $response = Http::timeout(10)
-            ->connectTimeout(5)
-            ->post($channel->config['webhook_url'], ['embeds' => [$embed]]);
+        try {
+            $response = Http::timeout(10)
+                ->connectTimeout(5)
+                ->post($channel->config['webhook_url'], ['embeds' => [$embed]]);
+        } catch (ConnectionException) {
+            // Its message has the webhook URL, which is the secret
+            throw new NotificationSendException('Could not connect to Discord.');
+        }
 
         if (! $response->successful()) {
             throw new NotificationSendException("Discord webhook returned HTTP {$response->status()}");
