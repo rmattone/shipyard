@@ -5,12 +5,44 @@ namespace Tests\Feature;
 use App\Models\OrganizationInvitation;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\PersonalAccessToken;
 use Tests\TestCase;
 
 class AuthAccountTest extends TestCase
 {
     use RefreshDatabase;
+
+    // ---- Login ----------------------------------------------------------
+
+    public function test_login_answers_the_same_for_an_unknown_email_and_a_wrong_password(): void
+    {
+        $user = User::factory()->create();
+        $login = fn (string $email) => $this->postJson('/api/auth/login', [
+            'email' => $email,
+            'password' => 'not-the-password',
+        ])->assertUnprocessable();
+
+        $this->assertSame(
+            $login($user->email)->json(),
+            $login('nobody@example.com')->json(),
+        );
+    }
+
+    public function test_login_compares_a_hash_of_the_usual_cost_when_the_email_is_unknown(): void
+    {
+        // 12 is Laravel's default cost; phpunit.xml lowers it for tests only
+        Hash::shouldReceive('check')
+            ->once()
+            ->withArgs(fn ($password, $hash) => password_get_info($hash)['algoName'] === 'bcrypt'
+                && password_get_info($hash)['options']['cost'] === 12)
+            ->andReturnFalse();
+
+        $this->postJson('/api/auth/login', [
+            'email' => 'nobody@example.com',
+            'password' => 'not-the-password',
+        ])->assertUnprocessable();
+    }
 
     // ---- Token expiry -------------------------------------------------
 
