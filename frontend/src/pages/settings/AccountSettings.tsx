@@ -23,6 +23,7 @@ export function AccountSettings() {
   // Profile
   const [name, setName] = useState(user?.name ?? '')
   const [email, setEmail] = useState(user?.email ?? '')
+  const [emailPassword, setEmailPassword] = useState('')
   const [savingProfile, setSavingProfile] = useState(false)
 
   // Password
@@ -40,14 +41,19 @@ export function AccountSettings() {
     setEmail(user?.email ?? '')
   }, [user?.name, user?.email])
 
-  const profileUnchanged =
-    name.trim() === (user?.name ?? '') && email.trim() === (user?.email ?? '')
+  const emailChanged = email.trim() !== (user?.email ?? '')
+  const profileUnchanged = name.trim() === (user?.name ?? '') && !emailChanged
 
   const handleSaveProfile = async () => {
-    if (!name.trim() || !email.trim()) return
+    if (!name.trim() || !email.trim() || (emailChanged && !emailPassword)) return
     setSavingProfile(true)
     try {
-      await authApi.updateProfile({ name: name.trim(), email: email.trim() })
+      await authApi.updateProfile({
+        name: name.trim(),
+        email: email.trim(),
+        ...(emailChanged && { current_password: emailPassword }),
+      })
+      setEmailPassword('')
       await refreshUser()
       toast.success('Profile updated')
     } catch (error) {
@@ -131,10 +137,33 @@ export function AccountSettings() {
               />
             </div>
 
+            {emailChanged && (
+              <div className="flex items-start justify-between py-6 border-b gap-6">
+                <div>
+                  <Label htmlFor="email-current-password" className="text-base">Current password</Label>
+                  <p className="text-sm text-muted-foreground">Required to change your email.</p>
+                </div>
+                <Input
+                  id="email-current-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={emailPassword}
+                  onChange={(e) => setEmailPassword(e.target.value)}
+                  className="w-56"
+                />
+              </div>
+            )}
+
             <div className="flex justify-end pt-6">
               <Button
                 onClick={handleSaveProfile}
-                disabled={savingProfile || !name.trim() || !email.trim() || profileUnchanged}
+                disabled={
+                  savingProfile ||
+                  !name.trim() ||
+                  !email.trim() ||
+                  profileUnchanged ||
+                  (emailChanged && !emailPassword)
+                }
               >
                 {savingProfile ? 'Saving...' : 'Save'}
               </Button>
