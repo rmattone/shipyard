@@ -29,6 +29,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'pending_email_token',
     ];
 
     protected function casts(): array
@@ -36,6 +37,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'is_installation_admin' => 'boolean',
+            'pending_email_expires_at' => 'datetime',
             'password' => 'hashed',
         ];
     }

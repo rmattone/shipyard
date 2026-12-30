@@ -273,6 +273,7 @@ export interface User {
   id: number
   name: string
   email: string
+  pending_email?: string | null
   // Optional: users cached in localStorage before organizations shipped
   // don't have these fields until the next /auth/user refresh.
   organizations?: Organization[]
@@ -578,6 +579,7 @@ export const authApi = {
   getUser: () => api.get<User>('/auth/user'),
   updateProfile: (data: { name: string; email: string; current_password?: string }) =>
     api.put<{ user: User }>('/auth/profile', data),
+  confirmEmail: (token: string) => api.post<{ user: User }>('/auth/email/confirm', { token }),
   updatePassword: (data: {
     current_password: string
     password: string

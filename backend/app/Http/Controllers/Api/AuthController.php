@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\EmailChangeService;
 use App\Support\SessionCookie;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -58,7 +59,7 @@ class AuthController extends Controller
         return response()->json($this->userPayload($request->user()));
     }
 
-    public function updateProfile(Request $request): JsonResponse
+    public function updateProfile(Request $request, EmailChangeService $emailChange): JsonResponse
     {
         $user = $request->user();
         $changesEmail = $request->input('email') !== $user->email;
@@ -77,17 +78,32 @@ class AuthController extends Controller
             ]);
         }
 
-        $user->update([
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-        ]);
+        // Stays pending until the new address is confirmed
+        if ($changesEmail) {
+            $emailChange->request($user, $validated['email']);
+        }
+
+        $user->update(['name' => $validated['name']]);
 
         return response()->json([
             'user' => $this->userPayload($user),
         ]);
     }
 
-    public function updatePassword(Request $request): JsonResponse
+    public function confirmEmail(Request $request, EmailChangeService $emailChange): JsonResponse
+    {
+        $validated = $request->validate(['token' => 'required|string']);
+
+        $emailChange->confirm($request->user(), $validated['token']);
+
+        $this->deleteOtherTokens($request);
+
+        return response()->json([
+            'user' => $this->userPayload($request->user()),
+        ]);
+    }
+
+    public function updatePassword(Request $request, EmailChangeService $emailChange): JsonResponse
     {
         $user = $request->user();
 
@@ -104,6 +120,9 @@ class AuthController extends Controller
 
         // The hashed cast takes care of hashing the plaintext.
         $user->update(['password' => $request->password]);
+
+        // The request may come from whoever knew the old password
+        $emailChange->cancel($user);
 
         $this->deleteOtherTokens($request);
 

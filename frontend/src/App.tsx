@@ -7,6 +7,7 @@ import { LoadingSpinner } from '@/components/custom'
 import Layout from './components/Layout'
 import Login from './pages/Login'
 import AcceptInvitation from './pages/invitations/AcceptInvitation'
+import ConfirmEmail from './pages/ConfirmEmail'
 import NotFound from './pages/NotFound'
 
 // Organization level pages
@@ -62,6 +63,8 @@ function AppRoutes() {
       <Route path="/login" element={<Login />} />
       {/* Public: invited users may not have an account yet */}
       <Route path="/invitations/accept" element={<AcceptInvitation />} />
+      {/* Asks for a login itself, so the link is not lost in a redirect */}
+      <Route path="/email/confirm" element={<ConfirmEmail />} />
       <Route
         path="/"
         element={

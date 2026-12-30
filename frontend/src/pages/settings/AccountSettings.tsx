@@ -55,7 +55,10 @@ export function AccountSettings() {
       })
       setEmailPassword('')
       await refreshUser()
-      toast.success('Profile updated')
+      setEmail(user?.email ?? '')
+      toast.success(
+        emailChanged ? `Open the link sent to ${email.trim()} to confirm it` : 'Profile updated'
+      )
     } catch (error) {
       toast.error(getErrorMessage(error, 'Failed to update profile'))
     } finally {
@@ -125,8 +128,13 @@ export function AccountSettings() {
               <div>
                 <p className="font-medium">Email</p>
                 <p className="text-sm text-muted-foreground">
-                  Used to sign in. Changing it takes effect immediately.
+                  Used to sign in. A new email has to be confirmed first.
                 </p>
+                {user?.pending_email && (
+                  <p className="text-sm text-muted-foreground">
+                    Last requested: {user.pending_email}. The link sent there expires after one hour.
+                  </p>
+                )}
               </div>
               <Input
                 type="email"
