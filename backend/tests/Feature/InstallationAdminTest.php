@@ -21,7 +21,7 @@ class InstallationAdminTest extends TestCase
         $this->postJson('/api/system/update')->assertForbidden();
     }
 
-    public function test_creating_an_organization_cannot_grant_system_access(): void
+    public function test_a_member_cannot_create_an_organization_or_gain_system_access(): void
     {
         Bus::fake();
         $this->mock(SystemUpdateService::class, function ($mock) {
@@ -32,7 +32,7 @@ class InstallationAdminTest extends TestCase
         $this->assertSystemForbidden();
         $this->postJson('/api/organizations', [
             'name' => 'New organization', 'is_installation_admin' => true,
-        ])->assertCreated();
+        ])->assertForbidden();
         $this->assertFalse($user->fresh()->is_installation_admin);
         $this->assertSystemForbidden();
         Bus::assertNotDispatched(RunSystemUpdate::class);

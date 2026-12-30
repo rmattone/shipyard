@@ -12,6 +12,13 @@ class OrganizationApiTest extends TestCase
 {
     use RefreshDatabase;
 
+    private function installationAdmin(User $user): User
+    {
+        $user->forceFill(['is_installation_admin' => true])->save();
+
+        return $user;
+    }
+
     public function test_index_lists_the_users_organizations_with_role(): void
     {
         $user = $this->createOrgUser();
@@ -26,9 +33,25 @@ class OrganizationApiTest extends TestCase
             ]);
     }
 
+    public function test_only_installation_admins_can_create_organizations(): void
+    {
+        foreach ([Organization::ROLE_MEMBER, Organization::ROLE_ADMIN, Organization::ROLE_OWNER] as $role) {
+            $user = $this->createOrgUser($role);
+            $current = $user->current_organization_id;
+
+            $this->actingAs($user)
+                ->postJson('/api/organizations', ['name' => 'Acme'])
+                ->assertForbidden();
+
+            $this->assertSame($current, $user->fresh()->current_organization_id);
+        }
+
+        $this->assertDatabaseMissing('organizations', ['name' => 'Acme']);
+    }
+
     public function test_creating_an_organization_makes_the_creator_its_owner_and_switches_into_it(): void
     {
-        $user = $this->createOrgUser();
+        $user = $this->installationAdmin($this->createOrgUser());
 
         $response = $this->actingAs($user)
             ->postJson('/api/organizations', ['name' => 'Acme'])
@@ -135,7 +158,7 @@ class OrganizationApiTest extends TestCase
 
     public function test_deleting_an_empty_organization_works_and_falls_back_to_another_membership(): void
     {
-        $owner = $this->createOrgUser();
+        $owner = $this->installationAdmin($this->createOrgUser());
         $original = $owner->currentOrganization;
 
         $second = $this->actingAs($owner)
@@ -157,7 +180,7 @@ class OrganizationApiTest extends TestCase
         $this->assertSame($original->id, $owner->fresh()->current_organization_id);
     }
 
-    public function test_a_user_with_no_organizations_gets_403_on_scoped_routes_but_can_still_bootstrap(): void
+    public function test_a_user_with_no_organizations_gets_403_on_scoped_routes_but_an_admin_can_still_bootstrap(): void
     {
         $user = User::factory()->withoutOrganization()->create();
 
@@ -171,6 +194,10 @@ class OrganizationApiTest extends TestCase
             ->assertJsonPath('current_organization', null);
 
         $this->actingAs($user)
+            ->postJson('/api/organizations', ['name' => 'Fresh start'])
+            ->assertForbidden();
+
+        $this->actingAs($this->installationAdmin($user))
             ->postJson('/api/organizations', ['name' => 'Fresh start'])
             ->assertCreated();
 

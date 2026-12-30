@@ -39,6 +39,7 @@ export default function Layout() {
   const { currentServer, currentApp, servers, apps, loadingServers, loadingApps } = useNavigation()
   const { theme, setTheme } = useTheme()
   const [createOrgOpen, setCreateOrgOpen] = useState(false)
+  const canCreateOrganization = user?.is_installation_admin === true
   const [switchingOrg, setSwitchingOrg] = useState(false)
 
   // The header only grows an edge once content is actually underneath it.
@@ -73,19 +74,24 @@ export default function Layout() {
   }
 
   // Zero organizations (removed from the last one): everything org-scoped
-  // would 403, so force creating an organization before showing the app.
+  // would 403, so stop here until the user creates one or gets an invitation.
   if (!loading && user && organizations.length === 0) {
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center gap-4 px-6 text-center">
         <div className="h-12 w-12 rounded-md bg-slate-800 dark:bg-white p-2.5">
           <img src={shipyardLogo} alt="ShipYard" className="h-full w-full object-contain invert dark:invert-0" />
         </div>
-        <h1 className="text-xl font-semibold">Create your first organization</h1>
+        <h1 className="text-xl font-semibold">
+          {canCreateOrganization ? 'Create your first organization' : 'No organization yet'}
+        </h1>
         <p className="max-w-md text-sm text-muted-foreground">
-          You don't belong to any organization yet. Create one to start managing
-          servers and applications, or ask a teammate for an invitation.
+          {canCreateOrganization
+            ? "You don't belong to any organization yet. Create one to start managing servers and applications, or ask a teammate for an invitation."
+            : "You don't belong to any organization yet. Ask a teammate for an invitation, or ask the administrator of this installation to create an organization."}
         </p>
-        <Button onClick={() => setCreateOrgOpen(true)}>Create organization</Button>
+        {canCreateOrganization && (
+          <Button onClick={() => setCreateOrgOpen(true)}>Create organization</Button>
+        )}
         <Button variant="ghost" onClick={handleLogout}>Sign out</Button>
         <CreateOrganizationDialog open={createOrgOpen} onOpenChange={setCreateOrgOpen} />
       </div>
@@ -156,11 +162,15 @@ export default function Layout() {
                       )}
                     </DropdownMenuItem>
                   ))}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem className="gap-2" onClick={() => setCreateOrgOpen(true)}>
-                    <Plus className="h-4 w-4" />
-                    Add Organization
-                  </DropdownMenuItem>
+                  {canCreateOrganization && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem className="gap-2" onClick={() => setCreateOrgOpen(true)}>
+                        <Plus className="h-4 w-4" />
+                        Add Organization
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
               <CreateOrganizationDialog open={createOrgOpen} onOpenChange={setCreateOrgOpen} />

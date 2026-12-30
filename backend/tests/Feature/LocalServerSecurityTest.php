@@ -18,11 +18,10 @@ class LocalServerSecurityTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_creating_an_organization_does_not_grant_local_execution(): void
+    public function test_owning_an_organization_does_not_grant_local_execution(): void
     {
         Queue::fake();
-        $user = $this->createOrgUser('member');
-        $this->actingAs($user)->postJson('/api/organizations', ['name' => 'Tenant organization'])->assertCreated();
+        $this->actingAs($this->createOrgUser());
         $this->postJson('/api/servers', [
             'name' => 'Local exploit', 'is_local' => true,
             'host' => 'localhost', 'username' => 'root', 'private_key' => 'unused',

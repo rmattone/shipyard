@@ -82,7 +82,9 @@ Route::middleware('auth:sanctum')->group(function () {
     // Outside org.context: open streams survive an organization switch, and
     // members need tickets too (org.writes would refuse their POST)
     Route::post('/stream-tickets', [StreamTicketController::class, 'store']);
+    // Installation admins only, whatever the role in an organization
     Route::post('/organizations', [OrganizationController::class, 'store'])
+        ->middleware('installation.admin')
         ->name('organizations.store');
 });
 
