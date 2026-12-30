@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useSectionParam } from '@/hooks/useSectionParam'
+import { useAuth } from '@/hooks/useAuth'
 import { applicationsApi, gitProvidersApi, envApi, serversApi, tagsApi, Application, GitProvider, Tag } from '../../services/api'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -38,6 +39,8 @@ const SECTIONS: readonly SettingsSection[] = ['general', 'deployments', 'environ
 export default function AppSettings() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { hasRole } = useAuth()
+  const canReadSecrets = hasRole('owner', 'admin')
   const [app, setApp] = useState<Application | null>(null)
   const [gitProviders, setGitProviders] = useState<GitProvider[]>([])
   const [nodeVersions, setNodeVersions] = useState<string[]>([])
@@ -89,7 +92,9 @@ export default function AppSettings() {
       applicationsApi.get(appId),
       applicationsApi.getDeployScript(appId),
       gitProvidersApi.list(),
-      envApi.getContent(appId).catch(() => ({ data: { content: '' } })),
+      canReadSecrets
+        ? envApi.getContent(appId).catch(() => ({ data: { content: '' } }))
+        : { data: { content: '' } },
     ])
       .then(([appRes, scriptRes, providersRes, envRes]) => {
         const appData = appRes.data
@@ -132,7 +137,7 @@ export default function AppSettings() {
         navigate('/')
       })
       .finally(() => setLoading(false))
-  }, [appId, navigate])
+  }, [appId, navigate, canReadSecrets])
 
   const handleSaveGeneral = async () => {
     if (!app) return
@@ -573,7 +578,18 @@ export default function AppSettings() {
           </Card>
         )}
 
-        {activeSection === 'environment' && (
+        {activeSection === 'environment' && !canReadSecrets && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Environment</CardTitle>
+              <CardDescription>
+                Only organization admins and owners can see the environment file.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        )}
+
+        {activeSection === 'environment' && canReadSecrets && (
           <Card>
             <CardHeader>
               <CardTitle>Environment</CardTitle>
@@ -701,9 +717,11 @@ export default function AppSettings() {
               <div className="space-y-2">
                 <Label>Webhook Secret</Label>
                 <p className="text-sm text-muted-foreground">
-                  Use this secret token to validate webhook requests from your Git provider.
+                  {canReadSecrets
+                    ? 'Use this secret token to validate webhook requests from your Git provider.'
+                    : 'Only organization admins and owners can see the secret.'}
                 </p>
-                <div className="flex items-center gap-2">
+                {canReadSecrets && <div className="flex items-center gap-2">
                   <div className="relative flex-1">
                     <Input
                       value={webhookSecretRevealed ? (app.webhook_secret || '') : '••••••••••••••••••••••••••••••••••••••••'}
@@ -735,7 +753,7 @@ export default function AppSettings() {
                       <ClipboardDocumentIcon className="h-4 w-4" />
                     )}
                   </Button>
-                </div>
+                </div>}
               </div>
 
               {/* Instructions */}

@@ -71,6 +71,53 @@ class OrganizationRoleAuthorizationTest extends TestCase
             ->assertForbidden();
     }
 
+    public function test_members_cannot_read_the_environment_file(): void
+    {
+        $this->application->environmentVariables()->create(['key' => 'DB_PASSWORD', 'value' => 'top-secret']);
+
+        foreach (['env-file', 'env-template', 'env-health'] as $endpoint) {
+            $this->actingAs($this->member)
+                ->getJson("/api/applications/{$this->application->id}/{$endpoint}")
+                ->assertForbidden()
+                ->assertDontSee('top-secret');
+        }
+
+        foreach ([$this->admin, $this->owner] as $user) {
+            $this->actingAs($user)
+                ->getJson("/api/applications/{$this->application->id}/env-file")
+                ->assertOk()
+                ->assertJsonPath('content', 'DB_PASSWORD=top-secret');
+        }
+    }
+
+    public function test_only_admins_and_owners_receive_the_webhook_secret(): void
+    {
+        $url = "/api/applications/{$this->application->id}";
+
+        $this->actingAs($this->member)->getJson($url)
+            ->assertOk()
+            ->assertJsonMissingPath('webhook_secret')
+            ->assertDontSee($this->application->webhook_secret);
+
+        foreach ([$this->admin, $this->owner] as $user) {
+            $this->actingAs($user)->getJson($url)
+                ->assertOk()
+                ->assertJsonPath('webhook_secret', $this->application->webhook_secret);
+        }
+    }
+
+    public function test_application_responses_do_not_carry_raw_environment_lines(): void
+    {
+        $this->application->update(['env_layout' => [['type' => 'raw', 'text' => '# DB_PASSWORD=old-secret']]]);
+
+        foreach (["/api/applications/{$this->application->id}", '/api/applications'] as $url) {
+            $this->actingAs($this->member)->getJson($url)
+                ->assertOk()
+                ->assertSee($this->application->name)
+                ->assertDontSee('old-secret');
+        }
+    }
+
     public function test_members_can_trigger_deployments(): void
     {
         Queue::fake();

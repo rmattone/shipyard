@@ -267,11 +267,14 @@ Route::middleware(['auth:sanctum', 'org.context', 'org.writes'])->group(function
     Route::put('/applications/{application}/env/{environmentVariable}', [EnvironmentVariableController::class, 'update']);
     Route::delete('/applications/{application}/env/{environmentVariable}', [EnvironmentVariableController::class, 'destroy']);
 
-    // Environment file (full .env content)
-    Route::get('/applications/{application}/env-file', [EnvironmentVariableController::class, 'getEnvFile']);
-    Route::put('/applications/{application}/env-file', [EnvironmentVariableController::class, 'updateEnvFile']);
-    Route::get('/applications/{application}/env-template', [EnvironmentVariableController::class, 'template']);
-    Route::get('/applications/{application}/env-health', [EnvironmentVariableController::class, 'health']);
+    // Environment file (full .env content). Reading it reveals every secret
+    // of the application, so members are refused on the GET routes too.
+    Route::middleware('org.role:admin')->group(function () {
+        Route::get('/applications/{application}/env-file', [EnvironmentVariableController::class, 'getEnvFile']);
+        Route::put('/applications/{application}/env-file', [EnvironmentVariableController::class, 'updateEnvFile']);
+        Route::get('/applications/{application}/env-template', [EnvironmentVariableController::class, 'template']);
+        Route::get('/applications/{application}/env-health', [EnvironmentVariableController::class, 'health']);
+    });
 
     // Domains
     Route::get('/applications/{application}/domains', [DomainController::class, 'index']);

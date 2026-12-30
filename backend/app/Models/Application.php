@@ -52,6 +52,8 @@ class Application extends Model
 
     protected $hidden = [
         'webhook_secret',
+        // Verbatim .env lines, which may hold commented-out or multi-line secrets
+        'env_layout',
     ];
 
     protected function casts(): array
