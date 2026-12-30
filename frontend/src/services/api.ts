@@ -576,7 +576,7 @@ export const authApi = {
   },
   logout: () => api.post('/auth/logout'),
   getUser: () => api.get<User>('/auth/user'),
-  updateProfile: (data: { name: string; email: string }) =>
+  updateProfile: (data: { name: string; email: string; current_password?: string }) =>
     api.put<{ user: User }>('/auth/profile', data),
   updatePassword: (data: {
     current_password: string

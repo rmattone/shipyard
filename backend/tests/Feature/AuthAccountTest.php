@@ -128,6 +128,7 @@ class AuthAccountTest extends TestCase
         $response = $this->actingAs($user)->putJson('/api/auth/profile', [
             'name' => 'New Name',
             'email' => 'new-email@example.com',
+            'current_password' => 'password',
         ]);
 
         $response->assertOk()
@@ -139,6 +140,22 @@ class AuthAccountTest extends TestCase
             'name' => 'New Name',
             'email' => 'new-email@example.com',
         ]);
+    }
+
+    public function test_changing_the_email_requires_the_current_password(): void
+    {
+        $user = $this->createOrgUser();
+        $email = $user->email;
+
+        foreach ([[], ['current_password' => ''], ['current_password' => 'not-the-password']] as $password) {
+            $this->actingAs($user)->putJson('/api/auth/profile', [
+                'name' => 'New Name',
+                'email' => 'new-email@example.com',
+                ...$password,
+            ])->assertUnprocessable()->assertJsonValidationErrors('current_password');
+
+            $this->assertSame($email, $user->fresh()->email);
+        }
     }
 
     public function test_profile_email_must_be_unique_across_users(): void

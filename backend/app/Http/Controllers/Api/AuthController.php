@@ -61,13 +61,26 @@ class AuthController extends Controller
     public function updateProfile(Request $request): JsonResponse
     {
         $user = $request->user();
+        $changesEmail = $request->input('email') !== $user->email;
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => ['required', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
+            'current_password' => [Rule::requiredIf($changesEmail), 'nullable', 'string'],
         ]);
 
-        $user->update($validated);
+        // The email is the identity used to sign in and to accept
+        // invitations, so a session alone is not enough to change it.
+        if ($changesEmail && ! Hash::check($validated['current_password'], $user->password)) {
+            throw ValidationException::withMessages([
+                'current_password' => ['The current password is incorrect.'],
+            ]);
+        }
+
+        $user->update([
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+        ]);
 
         return response()->json([
             'user' => $this->userPayload($user),
