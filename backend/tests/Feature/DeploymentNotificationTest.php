@@ -7,11 +7,17 @@ use App\Models\Application;
 use App\Models\Deployment;
 use App\Models\NotificationChannel;
 use App\Models\Organization;
+use App\Services\Notifications\NotificationSendException;
+use App\Services\Notifications\NotificationService;
 use App\Support\CurrentOrganization;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -214,6 +220,84 @@ class DeploymentNotificationTest extends TestCase
         $this->makeDeployment()->markAsSuccess();
 
         Http::assertSent(fn (Request $r) => str_contains($r->url(), 'webhooks/222'));
+    }
+
+    /** The HTTP client puts the whole URL in the message, as cURL does. */
+    private function failToConnect(): void
+    {
+        Http::fake(fn (Request $request) => throw new ConnectionException(
+            "cURL error 28: Connection timed out for {$request->url()}"
+        ));
+    }
+
+    /** @return array<string, array{string, string}> */
+    public static function channelsWithASecretUrl(): array
+    {
+        return [
+            'telegram' => ['telegram', '123456789:AAFakeBotToken_abcdefghijklmnop'],
+            'discord' => ['discord', 'fake-token-abcdef'],
+        ];
+    }
+
+    private function makeChannel(string $type): NotificationChannel
+    {
+        $factory = NotificationChannel::factory();
+
+        return ($type === 'telegram' ? $factory->telegram() : $factory)->create();
+    }
+
+    #[DataProvider('channelsWithASecretUrl')]
+    public function test_a_connection_failure_is_logged_without_the_credential(string $type, string $secret): void
+    {
+        $this->failToConnect();
+        $channel = $this->makeChannel($type);
+        $deployment = $this->makeDeployment();
+
+        $logged = [];
+        Event::listen(function (MessageLogged $log) use (&$logged) {
+            $logged[] = [$log->message, $log->context];
+        });
+
+        $deployment->markAsSuccess();
+
+        $this->assertSame([['Deployment notification failed', [
+            'channel_id' => $channel->id,
+            'type' => $type,
+            'deployment_id' => $deployment->id,
+            'exception' => NotificationSendException::class,
+        ]]], $logged);
+        $this->assertStringNotContainsString($secret, json_encode($logged));
+    }
+
+    #[DataProvider('channelsWithASecretUrl')]
+    public function test_a_connection_failure_is_reported_without_the_credential(string $type, string $secret): void
+    {
+        $this->failToConnect();
+
+        try {
+            app(NotificationService::class)->sendTest($this->makeChannel($type));
+            $this->fail('The failure was not reported.');
+        } catch (NotificationSendException $e) {
+            // The whole chain, because loggers print previous exceptions too
+            $this->assertStringNotContainsString($secret, implode(' ', [$e->getMessage(), $e->getPrevious()?->getMessage()]));
+        }
+    }
+
+    public function test_the_failed_job_is_logged_without_the_error_message(): void
+    {
+        $deployment = $this->makeDeployment();
+        $logged = [];
+        Event::listen(function (MessageLogged $log) use (&$logged) {
+            $logged[] = [$log->message, $log->context];
+        });
+
+        (new SendDeploymentNotification($deployment, NotificationChannel::EVENT_SUCCEEDED))
+            ->failed(new \RuntimeException('secret detail'));
+
+        $this->assertSame([['Deployment notification job failed', [
+            'deployment_id' => $deployment->id,
+            'exception' => \RuntimeException::class,
+        ]]], $logged);
     }
 
     public function test_rollbacks_are_labeled_as_rollbacks(): void

@@ -3,20 +3,26 @@
 namespace App\Services\Notifications;
 
 use App\Models\NotificationChannel;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 
 class TelegramDriver implements NotificationDriverInterface
 {
     public function send(NotificationChannel $channel, DeploymentNotificationPayload $payload): void
     {
-        $response = Http::timeout(10)
-            ->connectTimeout(5)
-            ->post("https://api.telegram.org/bot{$channel->config['bot_token']}/sendMessage", [
-                'chat_id' => $channel->config['chat_id'],
-                'text' => $this->text($payload),
-                'parse_mode' => 'HTML',
-                'disable_web_page_preview' => true,
-            ]);
+        try {
+            $response = Http::timeout(10)
+                ->connectTimeout(5)
+                ->post("https://api.telegram.org/bot{$channel->config['bot_token']}/sendMessage", [
+                    'chat_id' => $channel->config['chat_id'],
+                    'text' => $this->text($payload),
+                    'parse_mode' => 'HTML',
+                    'disable_web_page_preview' => true,
+                ]);
+        } catch (ConnectionException) {
+            // Its message has the URL, which carries the bot token
+            throw new NotificationSendException('Could not connect to Telegram.');
+        }
 
         if ($response->failed() || $response->json('ok') !== true) {
             $description = $response->json('description') ?? "HTTP {$response->status()}";
