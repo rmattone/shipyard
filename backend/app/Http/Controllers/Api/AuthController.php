@@ -15,16 +15,25 @@ use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthController extends Controller
 {
+    /**
+     * Hash of a discarded random password, compared when the account does
+     * not exist. The cost must match the default of hashing.bcrypt.rounds.
+     */
+    private const UNKNOWN_USER_HASH = '$2y$12$YTjcQrXBnqkkMgCwmTLb2utODNKtuSN5aak442qmR4e2RoHIS/pBC';
+
     public function login(Request $request): JsonResponse
     {
         $request->validate([
             'email' => 'required|email',
-            'password' => 'required',
+            'password' => 'required|string',
         ]);
 
         $user = User::where('email', $request->email)->first();
 
-        if (! $user || ! Hash::check($request->password, $user->password)) {
+        // Always compare a hash, so both cases do the same work
+        $passwordMatches = Hash::check($request->password, $user->password ?? self::UNKNOWN_USER_HASH);
+
+        if (! $user || ! $passwordMatches) {
             throw ValidationException::withMessages([
                 'email' => ['The provided credentials are incorrect.'],
             ]);
