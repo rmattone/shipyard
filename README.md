@@ -325,6 +325,7 @@ When upgrading an existing installation, apply the database migration and reload
 | `ADMIN_NAME` | Initial admin name |
 | `ADMIN_EMAIL` | Initial admin email |
 | `ADMIN_PASSWORD` | Initial admin password |
+| `MAIL_*` | Outgoing email (SMTP). Set `MAIL_MAILER=smtp`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_FROM_ADDRESS`. Users cannot change their account email until this is configured, because the new address has to be confirmed |
 | `GIT_INTERNAL_HOSTS` | Self-hosted Git servers on an internal network that ShipYard may connect to (comma separated host names or IP addresses, no ports) |
 
 **Note:** To use a custom domain, just point your domain's DNS A record to your server's IP address. ShipYard accepts any hostname automatically.
