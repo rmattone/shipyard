@@ -156,13 +156,24 @@ docker compose exec app composer install
 docker compose exec app php artisan key:generate
 
 # 9. Run database migrations
-docker compose exec app php artisan migrate --seed
+docker compose exec app php artisan migrate --seed --force
 
 # 10. Build the frontend (inside Docker)
 docker compose exec app bash -c "cd /var/www/frontend && npm install && npm run build"
 
 # 11. Access ShipYard at http://localhost/app
 ```
+
+#### Local development
+
+The example file has production values, so a copied file never shows error details to visitors. To work on ShipYard on your own machine, set these values in `backend/.env`:
+
+```bash
+APP_ENV=local
+APP_DEBUG=true
+```
+
+Never use them on a server that other people can reach. Debug pages show code, paths, and configuration.
 
 ---
 
