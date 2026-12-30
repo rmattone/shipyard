@@ -8,6 +8,7 @@ use App\Jobs\ProcessDeployment;
 use App\Jobs\ProcessScheduledTaskRemoval;
 use App\Models\Application;
 use App\Models\Deployment;
+use App\Models\Organization;
 use App\Models\Server;
 use App\Rules\DomainName;
 use App\Services\ApplicationImportService;
@@ -138,7 +139,11 @@ class ApplicationController extends Controller
         $response = $application->toArray();
         $response['deploy_script'] = $application->deploy_script;
         $response['webhook_url'] = $application->getWebhookUrl();
-        $response['webhook_secret'] = $application->webhook_secret;
+
+        // The secret can trigger deployments, so members do not receive it
+        if (in_array(CurrentOrganization::role(), [Organization::ROLE_ADMIN, Organization::ROLE_OWNER], true)) {
+            $response['webhook_secret'] = $application->webhook_secret;
+        }
 
         return response()->json($response);
     }
