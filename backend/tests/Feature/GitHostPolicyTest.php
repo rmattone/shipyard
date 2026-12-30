@@ -30,11 +30,10 @@ class GitHostPolicyTest extends TestCase
         });
     }
 
-    /** A plain member who creates an organization owns it, and may add providers. */
+    /** An organization owner may add providers. */
     private function connectTo(string $host, string $type = 'gitlab'): TestResponse
     {
-        $user = $this->createOrgUser('member');
-        $this->actingAs($user)->postJson('/api/organizations', ['name' => 'Mine'])->assertCreated();
+        $this->actingAs($this->createOrgUser());
         $id = $this->postJson('/api/git-providers', [
             'name' => 'Git', 'type' => $type, 'host' => $host, 'access_token' => 'secret',
         ])->assertCreated()->json('id');
